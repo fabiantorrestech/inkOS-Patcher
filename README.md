@@ -81,8 +81,8 @@ Builds [inkOS](https://github.com/gezimos/inkOS) releases with nine extra patche
   | Swipes On Widget ✦ | **Widget**: a swipe that starts on the widget belongs to it, so scrolling a list widget never changes Home pages or runs a swipe action. Home: stock (Home sees every swipe). Works with any fade mode, even Off. |
   | Fade When Idle ✦ | **Off** (stock), Timed, Toggle |
   | &nbsp;&nbsp;Fades To ✦ | Nothing, 10–90% in steps of 10 (**40%**), or **Custom…** (type any 0–100%): how visible it is while faded |
-  | &nbsp;&nbsp;Blur ✦ | **Off**, Light (4 dp), Medium (8 dp), Strong (16 dp): blurs as it fades, sharp again as it lights up. Android 12 and newer; older phones just fade. |
-  | &nbsp;&nbsp;Stays Lit ✦ | 5s, 10s, **30s**, 1 min, 5 min, 10 min, 30 min: how long it stays lit after a tap or use (Toggle: how long until it fades by itself) |
+  | &nbsp;&nbsp;Blur ✦ | **Off**, Light (4 dp), Medium (8 dp), Strong (16 dp): blurs as it fades, sharp again as it lights up. The blur moves in half the fade's time, so it settles first. Android 12 and newer; older phones just fade. |
+  | &nbsp;&nbsp;Stays Lit ✦ | 3s, 5s, 10s, **30s**, 1 min, 5 min, 10 min, 30 min: how long it stays lit after a tap or use (Toggle: how long until it fades by itself) |
   | &nbsp;&nbsp;Touch Area ✦ | Widget only, or +8 to +48 dp (**+16 dp**): room left, right and below the widget that also counts as a tap. Never above it, where the apps are. |
   | &nbsp;&nbsp;Fade ✦ | **Smooth** or Instant (for e-ink) |
 

@@ -1,4 +1,4 @@
-From 10297740b0fc3f4f8c332a237daa25d3785e55ea Mon Sep 17 00:00:00 2001
+From b5725d61a7cfa1a53d94f01979309c2f98b6e423 Mon Sep 17 00:00:00 2001
 From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 15:16:03 +0000
 Subject: [PATCH] Home: Android widget fades when idle, tap or Touch Area
@@ -11,7 +11,7 @@ Adds "Fade When Idle ✦" under the Android widget's settings in
 Settings > Home (shown when the bottom widget is an Android widget):
 - Off (default, vanilla), Timed or Toggle.
 - Timed: the widget sits faded; any touch on it or its Touch Area (the
-  start of a swipe too) lights it for "Stays Lit" (5 s, 10 s, 30 s, 1 min, 5 min, 10 min, 30 min;
+  start of a swipe too) lights it for "Stays Lit" (3 s, 5 s, 10 s, 30 s, 1 min, 5 min, 10 min, 30 min;
   default 30 s). Using the lit widget restarts the time. The time runs
   on the clock for the whole app process, so it keeps counting while
   another app is open.
@@ -25,8 +25,9 @@ Settings > Home (shown when the bottom widget is an Android widget):
   typed in); default 40%. Touch Area: room left, right and below the
   widget (0-48 dp, default 16; Toggle uses at least 8), never above it
   where the apps are. Fade: Smooth or Instant (e-ink). Blur: Off
-  (default), Light 4 dp, Medium 8 dp, Strong 16 dp; the blur follows the
-  fade, so it sharpens as the widget lights up (Android 12+; older
+  (default), Light 4 dp, Medium 8 dp, Strong 16 dp; the blur moves with the
+  fade in half its time, so it is fully blurred before the fade ends and
+  sharp before the widget is fully lit (Android 12+; older
   versions just fade).
 - Returning Home or a rebuilt Home never lights it up by itself.
 - Swipes On Widget ✦ (any fade mode, even Off): Widget (default) means a
@@ -45,11 +46,11 @@ skips touches that start on the widget.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  .../gezimos/inkos/ui/SettingsFragment.kt      |   1 +
- .../com/github/gezimos/inkos/ui/WidgetFade.kt | 581 ++++++++++++++++++
+ .../com/github/gezimos/inkos/ui/WidgetFade.kt | 593 ++++++++++++++++++
  .../gezimos/inkos/ui/compose/GestureHelper.kt |   7 +
  .../github/gezimos/inkos/ui/compose/HomeUI.kt |   8 +
  .../main/res/values/strings_widget_fade.xml   |  47 ++
- 5 files changed, 644 insertions(+)
+ 5 files changed, 656 insertions(+)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/WidgetFade.kt
  create mode 100644 app/src/main/res/values/strings_widget_fade.xml
 
@@ -67,10 +68,10 @@ index 730e996..ea2078b 100644
                          title = stringResource(R.string.remove_android_widget), option = "", fontSize = titleFontSize,
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/WidgetFade.kt b/app/src/main/java/com/github/gezimos/inkos/ui/WidgetFade.kt
 new file mode 100644
-index 0000000..5ba8e45
+index 0000000..049e761
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/WidgetFade.kt
-@@ -0,0 +1,581 @@
+@@ -0,0 +1,593 @@
 +package com.github.gezimos.inkos.ui
 +
 +// inkOS-Patcher: widget-fade patch.
@@ -146,7 +147,9 @@ index 0000000..5ba8e45
 +import com.github.gezimos.inkos.ui.compose.SettingsComposable
 +import com.github.gezimos.inkos.ui.dialogs.ComposeDialogManager
 +import com.github.gezimos.inkos.ui.dialogs.SingleChoiceSheet
++import kotlinx.coroutines.coroutineScope
 +import kotlinx.coroutines.delay
++import kotlinx.coroutines.launch
 +import kotlin.math.roundToInt
 +
 +object WidgetFade {
@@ -183,7 +186,7 @@ index 0000000..5ba8e45
 +    const val FADED_CUSTOM = -1
 +
 +    /** "Stays Lit" choices in seconds: Timed's lit time, and Toggle's fade-by-itself time. */
-+    val LIT_SECONDS = listOf(5, 10, 30, 60, 300, 600, 1800)
++    val LIT_SECONDS = listOf(3, 5, 10, 30, 60, 300, 600, 1800)
 +    const val LIT_DEFAULT = 30
 +
 +    /** Touch Area in dp. Toggle needs some, or a lit widget could never be faded again. */
@@ -199,6 +202,8 @@ index 0000000..5ba8e45
 +
 +    const val FADE_IN_MS = 250
 +    const val FADE_OUT_MS = 600
++    /** The blur moves in this share of the fade's time, so it settles before the fade does. */
++    const val BLUR_TIME_SHARE = 0.5f
 +
 +    fun isOptionKey(key: String?): Boolean = key in KEYS
 +
@@ -332,7 +337,14 @@ index 0000000..5ba8e45
 +    // How lit the widget is: 1 = lit, 0 = faded (Fades To opacity, plus Blur). Starts where the
 +    // state says: a new or rebuilt Home does not light up by itself.
 +    val litness = remember { Animatable(if (remainingMs() > 0) 1f else 0f) }
++    // The same for the blur alone (1 = sharp), moved faster than the fade ([BLUR_TIME_SHARE]).
++    val sharpness = remember { Animatable(litness.value) }
 +    var lit by remember { mutableStateOf(remainingMs() > 0) }
++    suspend fun snapAll(target: Float) { litness.snapTo(target); sharpness.snapTo(target) }
++    suspend fun animateAll(target: Float, ms: Int) = coroutineScope {
++        launch { litness.animateTo(target, tween(ms)) }
++        launch { sharpness.animateTo(target, tween((ms * WidgetFade.BLUR_TIME_SHARE).toInt())) }
++    }
 +    LaunchedEffect(on, changedAt, toggledOn, settings, focusGainCount) {
 +        val remaining = remainingMs()
 +        lit = remaining > 0
@@ -341,13 +353,13 @@ index 0000000..5ba8e45
 +        val target = if (lit) 1f else 0f
 +        // Only a tap happening right now fades; returning Home or a settings change just puts
 +        // the widget where it should be.
-+        if (instant || !WidgetFade.isFresh(changedAt)) litness.snapTo(target)
-+        else litness.animateTo(target, tween(WidgetFade.FADE_IN_MS))
++        if (instant || !WidgetFade.isFresh(changedAt)) snapAll(target)
++        else animateAll(target, WidgetFade.FADE_IN_MS)
 +        if (lit && remaining != Long.MAX_VALUE) {
 +            delay(remainingMs().coerceAtLeast(0))
 +            lit = false
-+            if (instant) litness.snapTo(0f)
-+            else litness.animateTo(0f, tween(WidgetFade.FADE_OUT_MS))
++            if (instant) snapAll(0f)
++            else animateAll(0f, WidgetFade.FADE_OUT_MS)
 +            if (toggleMode) WidgetFade.setToggled(false)
 +        }
 +    }
@@ -420,7 +432,8 @@ index 0000000..5ba8e45
 +                        this.alpha = 1f - faded * (1f - fadedAlpha)
 +                        // Blur grows as it fades and clears as it lights (Android 12+ only;
 +                        // older versions ignore render effects and just fade).
-+                        val radiusPx = (blurDp * faded).dp.toPx()
++                        val blurred = if (on) 1f - sharpness.value else 0f
++                        val radiusPx = (blurDp * blurred).dp.toPx()
 +                        renderEffect = if (radiusPx >= 0.5f) BlurEffect(radiusPx, radiusPx, TileMode.Decal) else null
 +                    }
 +            ) {
