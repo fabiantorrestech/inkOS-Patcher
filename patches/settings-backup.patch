@@ -1,4 +1,4 @@
-From 9a19f99c9e29577e3110ccb1c06e6a3693f9c965 Mon Sep 17 00:00:00 2001
+From 928b7adbea9d8ac8744077b350c8130987a80bd0 Mon Sep 17 00:00:00 2001
 From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
 Date: Fri, 20 Nov 2026 20:44:34 +0000
 Subject: [PATCH] Backup: keep patcher settings in a vanilla-safe section
@@ -29,17 +29,17 @@ it replaces the current profiles.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01AeXNKn1J4RMNctKNJG3DJC
 ---
- .../gezimos/inkos/data/PatcherBackup.kt       | 218 ++++++++++++++++++
+ .../gezimos/inkos/data/PatcherBackup.kt       | 219 ++++++++++++++++++
  .../com/github/gezimos/inkos/data/Prefs.kt    |   5 +-
- 2 files changed, 222 insertions(+), 1 deletion(-)
+ 2 files changed, 223 insertions(+), 1 deletion(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/data/PatcherBackup.kt
 
 diff --git a/app/src/main/java/com/github/gezimos/inkos/data/PatcherBackup.kt b/app/src/main/java/com/github/gezimos/inkos/data/PatcherBackup.kt
 new file mode 100644
-index 0000000..db7c83e
+index 0000000..040a64d
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/data/PatcherBackup.kt
-@@ -0,0 +1,218 @@
+@@ -0,0 +1,219 @@
 +package com.github.gezimos.inkos.data
 +
 +import android.content.Context
@@ -97,6 +97,7 @@ index 0000000..db7c83e
 +        "ANDROID_WIDGET_TOUCH_AREA" to Type.INT,
 +        "ANDROID_WIDGET_FADE_STYLE" to Type.INT,
 +        "ANDROID_WIDGET_SWIPES" to Type.INT,
++        "ANDROID_WIDGET_BLUR" to Type.INT,
 +        HOME_PAGE_SIZES to Type.STRING,                  // page-layout
 +        "APP_DRAWER_LOCK_METHOD" to Type.STRING,         // app-drawer-toggle (lock)
 +        "APP_DRAWER_LOCK_PASSWORD" to Type.STRING,
@@ -124,7 +125,7 @@ index 0000000..db7c83e
 +        "PAGE_INDICATOR_SIDE", "PAGE_INDICATOR_AUTO_HIDE", "PAGE_INDICATOR_OPACITY",
 +        "PAGE_INDICATOR_STYLE", "PAGE_INDICATOR_FADED_OPACITY", "PAGE_INDICATOR_FADE_STYLE",
 +        "ANDROID_WIDGET_FADE_MODE", "ANDROID_WIDGET_FADED_OPACITY", "ANDROID_WIDGET_LIT_SECONDS",
-+        "ANDROID_WIDGET_TOUCH_AREA", "ANDROID_WIDGET_FADE_STYLE",
++        "ANDROID_WIDGET_TOUCH_AREA", "ANDROID_WIDGET_FADE_STYLE", "ANDROID_WIDGET_BLUR",
 +        HOME_PAGE_SIZES
 +    )
 +

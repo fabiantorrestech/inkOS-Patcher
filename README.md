@@ -1,6 +1,6 @@
 # inkOS-Patcher
 
-Builds [inkOS](https://github.com/gezimos/inkOS) releases with eight extra patches. Settings they add end with **✦** and sit indented under the stock setting they belong to:
+Builds [inkOS](https://github.com/gezimos/inkOS) releases with nine extra patches. Settings they add end with **✦** and sit indented under the stock setting they belong to:
 
 - **Settings backup: backups that work in both apps.** Settings → Backup & Restore files from the patched app also restore cleanly in stock inkOS:
 
@@ -65,9 +65,9 @@ Builds [inkOS](https://github.com/gezimos/inkOS) releases with eight extra patch
   | --- | --- |
   | Side ✦ | **Auto** (stock: opposite the apps), Left, Right. Left and Right sit in the side margin, so they never cover an app name. |
   | Auto-hide ✦ | **Off**, 1s, 2s, 5s, 10s. That long after the page changes, the dots fade out; they fade back in on the next swipe. |
-  | &nbsp;&nbsp;Fades To ✦ | **Nothing** (0%) or 10–90%: how visible the dots stay after auto-hide |
+  | &nbsp;&nbsp;Fades To ✦ | **Nothing** (0%), 10–90% in steps of 10, or **Custom…** (type any 0–100%): how visible the dots stay after auto-hide |
   | &nbsp;&nbsp;Fade ✦ | **Smooth** (fades) or Instant (switches on/off at once) |
-  | Opacity ✦ | 10–**100%** for the whole indicator |
+  | Opacity ✦ | 10–**100%** in steps of 10, or **Custom…** (type any 1–100%), for the whole indicator |
   | Style ✦ | **Classic** (stock), Pill (small dimmed dots, the current page as a long pill, on a light backing) |
 
   Returning Home (from an app, the app drawer or Settings) never lights the dots up by itself. The auto-hide time keeps running while you are away: come back before it runs out and they are still lit for the rest of it; come back after and they stay faded.
@@ -81,9 +81,10 @@ Builds [inkOS](https://github.com/gezimos/inkOS) releases with eight extra patch
   | Swipes On Widget ✦ | **Widget**: a swipe that starts on the widget belongs to it, so scrolling a list widget never changes Home pages or runs a swipe action. Home: stock (Home sees every swipe). Works with any fade mode, even Off. |
   | Fade When Idle ✦ | **Off** (stock), Timed, Toggle |
   | &nbsp;&nbsp;Fades To ✦ | Nothing, 10–90% in steps of 10 (**40%**), or **Custom…** (type any 0–100%): how visible it is while faded |
-  | &nbsp;&nbsp;Stays Lit ✦ | 5s, 10s, **30s**, 1 min, 5 min, 10 min, 30 min: how long it stays lit after a tap or use (Toggle: how long until it fades by itself) |
+  | &nbsp;&nbsp;Blur ✦ | **Off**, Light (4 dp), Medium (8 dp), Strong (16 dp): blurs as it fades, sharp again as it lights up. The blur moves in half the fade's time, so it settles first. Android 12 and newer; older phones just fade. |
+  | &nbsp;&nbsp;Stays Lit ✦ | 3s, 5s, 10s, **30s**, 1 min, 5 min, 10 min, 30 min: how long it stays lit after a tap or use (Toggle: how long until it fades by itself) |
   | &nbsp;&nbsp;Touch Area ✦ | Widget only, or +8 to +48 dp (**+16 dp**): room left, right and below the widget that also counts as a tap. Never above it, where the apps are. |
-  | &nbsp;&nbsp;Fade ✦ | **Smooth** or Instant (for e-ink) |
+  | &nbsp;&nbsp;Fade ✦ | **Smooth** (0.25 s each way) or Instant (for e-ink) |
 
   | Mode | How it works |
   | --- | --- |
@@ -91,6 +92,8 @@ Builds [inkOS](https://github.com/gezimos/inkOS) releases with eight extra patch
   | Toggle | Touch the faded widget (or its Touch Area), even just starting a swipe, to light it. Tap the Touch Area to fade it again (taps on the lit widget go to the widget). If you forget, it fades by itself once unused for the Stays Lit time. Toggle always has at least +8 dp of Touch Area. |
 
   The touch that wakes a faded widget also goes to the widget: a swipe scrolls it right away, a tap presses what is under your finger. A swipe near a lit widget never turns Toggle off. Edit mode always shows it fully.
+
+- **Home apps higher: move the home apps above the middle.** Stock inkOS centers the home apps and only lets you move them down. Now the edit-mode drag handle (and Settings → Home → Home Apps Y Offset) also moves them up, until their middle is 64 dp below the top of the screen, which leaves room to raise a bottom widget. No new setting.
 
 Unofficial build, not made by the inkOS developer. Supports inkOS **v0.6 and later**.
 
@@ -199,12 +202,18 @@ Only the page indicator beside the home apps changes. The bottom "Page Dots" wid
 
 ### What the widget-fade patch changes
 
-- **New file `ui/WidgetFade.kt`.** The six settings (read straight from the settings file, so `Prefs.kt` is untouched), the lit/faded state (`WidgetFade`, on the clock, for the whole app), `WidgetFadeBox` (the fade, the touch watcher and the Touch Area around the widget) and `WidgetFadeRows` (the settings rows).
+- **New file `ui/WidgetFade.kt`.** The seven settings (read straight from the settings file, so `Prefs.kt` is untouched), the lit/faded state (`WidgetFade`, on the clock, for the whole app), `WidgetFadeBox` (the fade, the touch watcher and the Touch Area around the widget) and `WidgetFadeRows` (the settings rows).
 - **New file `res/values/strings_widget_fade.xml`.** Its strings.
 - **`HomeUI.kt`.** The Android widget call is wrapped in `WidgetFadeBox { ... }`.
 - **`SettingsFragment.kt`.** One call draws the rows under the Android widget settings.
 - **`GestureHelper.kt`.** A few lines: a touch that starts on the widget is skipped by Home's gestures (Swipes On Widget = Widget).
-- **Stored settings:** `ANDROID_WIDGET_FADE_MODE`, `_FADED_OPACITY`, `_LIT_SECONDS`, `_TOUCH_AREA`, `_FADE_STYLE` (backed up, in theme exports and per launcher profile), `ANDROID_WIDGET_SWIPES` (backed up).
+- **Stored settings:** `ANDROID_WIDGET_FADE_MODE`, `_FADED_OPACITY`, `_LIT_SECONDS`, `_TOUCH_AREA`, `_FADE_STYLE`, `_BLUR` (backed up, in theme exports and per launcher profile), `ANDROID_WIDGET_SWIPES` (backed up).
+
+### What the home-apps-higher patch changes
+
+- **New file `ui/HomeAppsHigher.kt`.** The highest the apps may go: half the screen height minus 64 dp, as a negative Y offset.
+- **`Constants.kt`.** `MIN_HOME_APPS_Y_OFFSET` (stock: 0) reads that value. Every place stock moves the apps already uses it: the edit-mode drag handle, the edit-mode and Settings sliders, `MainViewModel` and `Prefs`.
+- A negative offset in a backup restored into stock inkOS keeps the apps higher there too, until moved.
 
 ## Installing
 

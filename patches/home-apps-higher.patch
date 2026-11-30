@@ -1,0 +1,73 @@
+From 7dcc6385804c57cbb23d9dabe99b6063f52724ce Mon Sep 17 00:00:00 2001
+From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 16:33:38 +0000
+Subject: [PATCH] Home: let the home apps sit higher than the middle
+ (inkOS-Patcher)
+
+Stock inkOS centers the home apps and "Home Apps Y Offset" only moves
+them down (0 to the max), so they could never sit above the middle of
+the screen, leaving no room to raise a bottom widget. The offset can now
+go negative: the apps' middle can rise to 64 dp below the top of the
+screen. Works everywhere stock moves the apps (edit-mode drag handle,
+edit-mode and Settings sliders), because all of them use
+Constants.MIN_HOME_APPS_Y_OFFSET, which now reads
+HomeAppsHigher.minYOffset() (half the screen height minus 64 dp).
+
+No new setting. A negative offset in a backup restored into stock inkOS
+just keeps the apps higher there until moved (stock clamps it on its
+next change).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../github/gezimos/inkos/data/Constants.kt    |  3 ++-
+ .../github/gezimos/inkos/ui/HomeAppsHigher.kt | 24 +++++++++++++++++++
+ 2 files changed, 26 insertions(+), 1 deletion(-)
+ create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/HomeAppsHigher.kt
+
+diff --git a/app/src/main/java/com/github/gezimos/inkos/data/Constants.kt b/app/src/main/java/com/github/gezimos/inkos/data/Constants.kt
+index d56c93a..0ab5267 100644
+--- a/app/src/main/java/com/github/gezimos/inkos/data/Constants.kt
++++ b/app/src/main/java/com/github/gezimos/inkos/data/Constants.kt
+@@ -38,7 +38,8 @@ object Constants {
+     const val MIN_TEXT_PADDING = 0
+     const val MAX_TEXT_PADDING = 80
+     // Specific min/max for Home Apps Y-Offset (dp)
+-    const val MIN_HOME_APPS_Y_OFFSET = 0
++    // inkOS-Patcher: home-apps-higher (negative: the home apps can sit above the middle)
++    val MIN_HOME_APPS_Y_OFFSET: Int get() = com.github.gezimos.inkos.ui.HomeAppsHigher.minYOffset()
+     const val MAX_HOME_APPS_Y_OFFSET = 500
+ 
+     // Restore for date_size (not gap)
+diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/HomeAppsHigher.kt b/app/src/main/java/com/github/gezimos/inkos/ui/HomeAppsHigher.kt
+new file mode 100644
+index 0000000..044aabe
+--- /dev/null
++++ b/app/src/main/java/com/github/gezimos/inkos/ui/HomeAppsHigher.kt
+@@ -0,0 +1,24 @@
++package com.github.gezimos.inkos.ui
++
++// inkOS-Patcher: home-apps-higher patch.
++// Stock inkOS centers the home apps and its "Home Apps Y Offset" only moves them down
++// (0 to the max), so they could never sit higher than the middle of the screen, which left no
++// room to raise a bottom widget. This lets the offset go negative too: the apps' middle can rise
++// to [TOP_KEEP_DP] below the top of the screen. Everything that moves the apps uses stock's
++// Constants.MIN_HOME_APPS_Y_OFFSET (the edit-mode drag handle, the edit-mode and Settings
++// sliders, MainViewModel and Prefs), so the only upstream hook is that constant reading
++// [minYOffset].
++
++import android.content.res.Resources
++
++object HomeAppsHigher {
++    /** How close (dp) the middle of the home apps may get to the top of the screen. */
++    const val TOP_KEEP_DP = 64
++
++    /** The lowest (highest on screen) Home Apps Y Offset, in dp; 0 on a tiny screen. */
++    fun minYOffset(): Int {
++        val metrics = Resources.getSystem().displayMetrics
++        val screenHeightDp = (metrics.heightPixels / metrics.density).toInt()
++        return -(screenHeightDp / 2 - TOP_KEEP_DP).coerceAtLeast(0)
++    }
++}
+-- 
+2.43.0
+

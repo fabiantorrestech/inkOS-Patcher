@@ -1,4 +1,4 @@
-From fd97ac77b2497109a6e0dc034a4a8b5e6c30f224 Mon Sep 17 00:00:00 2001
+From 08fae47ffc03e8042a09166388ed5450c4188756 Mon Sep 17 00:00:00 2001
 From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
 Date: Sun, 29 Nov 2026 16:51:58 -0600
 Subject: [PATCH] Launcher Profiles: scheduled launcher setups (inkOS-Patcher)
@@ -300,7 +300,7 @@ index 0000000..4e1eae3
 +}
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/profiles/LauncherProfiles.kt b/app/src/main/java/com/github/gezimos/inkos/ui/profiles/LauncherProfiles.kt
 new file mode 100644
-index 0000000..a869bae
+index 0000000..f16ca27
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/profiles/LauncherProfiles.kt
 @@ -0,0 +1,255 @@
@@ -348,7 +348,7 @@ index 0000000..a869bae
 +        "PAGE_INDICATOR_SIDE", "PAGE_INDICATOR_AUTO_HIDE", "PAGE_INDICATOR_OPACITY",
 +        "PAGE_INDICATOR_STYLE", "PAGE_INDICATOR_FADED_OPACITY", "PAGE_INDICATOR_FADE_STYLE",
 +        "ANDROID_WIDGET_FADE_MODE", "ANDROID_WIDGET_FADED_OPACITY", "ANDROID_WIDGET_LIT_SECONDS",
-+        "ANDROID_WIDGET_TOUCH_AREA", "ANDROID_WIDGET_FADE_STYLE",
++        "ANDROID_WIDGET_TOUCH_AREA", "ANDROID_WIDGET_FADE_STYLE", "ANDROID_WIDGET_BLUR",
 +        "HOME_PAGE_SIZES"
 +    )
 +    private val HIDDEN_KEYS = setOf("HIDDEN_APPS", Constants.PrefKeys.APP_DRAWER_SEARCH_HIDDEN_APPS)

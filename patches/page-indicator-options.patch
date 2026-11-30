@@ -1,4 +1,4 @@
-From 1d497ee0baaeae15f07af1f5d5405af3a07c1260 Mon Sep 17 00:00:00 2001
+From d235e2a2c9c272296dc1dfc8751c61d069f7f076 Mon Sep 17 00:00:00 2001
 From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
 Date: Mon, 16 Nov 2026 17:55:45 -0600
 Subject: [PATCH] Home: page indicator side, auto-hide fade, opacity, pill dots
@@ -19,9 +19,11 @@ and marked ✦ (patcher setting):
   next/previous page), so coming back from an app, the drawer or
   Settings shows it lit only if its time has not run out. Home rebuilds
   and "reset to first page" on return no longer light it.
-- Fades To: what auto-hide fades to: Nothing (0%) or 10-90%.
+- Fades To: what auto-hide fades to: Nothing (0%), 10-90% in steps of
+  10, or Custom (any 0-100% typed in).
 - Fade: Smooth or Instant (pops on/off in one frame, for e-ink).
-- Opacity: 10-100% for the whole indicator while shown.
+- Opacity: 10-100% in steps of 10, or Custom (any 1-100% typed in), for
+  the whole indicator while shown.
 - Style: Classic (vanilla) or Pill (android_shortcut_hub's page dots,
   vertical: dimmed dots, current page as a long pill, light backing).
 
@@ -32,12 +34,12 @@ ui/PageIndicatorOptions.kt; upstream files get small hooks only.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  .../com/github/gezimos/inkos/MainViewModel.kt |   2 +
- .../com/github/gezimos/inkos/data/Prefs.kt    |  22 ++
- .../gezimos/inkos/ui/PageIndicatorOptions.kt  | 315 ++++++++++++++++++
- .../gezimos/inkos/ui/SettingsFragment.kt      |  76 +++++
+ .../com/github/gezimos/inkos/data/Prefs.kt    |  22 +
+ .../gezimos/inkos/ui/PageIndicatorOptions.kt  | 381 ++++++++++++++++++
+ .../gezimos/inkos/ui/SettingsFragment.kt      |  78 ++++
  .../github/gezimos/inkos/ui/compose/HomeUI.kt |  12 +-
- .../res/values/strings_page_indicator.xml     |  35 ++
- 6 files changed, 458 insertions(+), 4 deletions(-)
+ .../res/values/strings_page_indicator.xml     |  41 ++
+ 6 files changed, 532 insertions(+), 4 deletions(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/PageIndicatorOptions.kt
  create mode 100644 app/src/main/res/values/strings_page_indicator.xml
 
@@ -96,10 +98,10 @@ index 8a46eb3..acd5677 100644
          get() = prefs.getBoolean(HOME_PAGE_RESET, true)
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/PageIndicatorOptions.kt b/app/src/main/java/com/github/gezimos/inkos/ui/PageIndicatorOptions.kt
 new file mode 100644
-index 0000000..f5c2225
+index 0000000..3379a5d
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/PageIndicatorOptions.kt
-@@ -0,0 +1,315 @@
+@@ -0,0 +1,381 @@
 +package com.github.gezimos.inkos.ui
 +
 +// inkOS-Patcher: page-indicator-options patch.
@@ -110,17 +112,22 @@ index 0000000..f5c2225
 +//     on the next page change. Returning Home (from an app, the drawer or Settings) never brings
 +//     it back by itself: the hold time runs on the clock ([PageIndicatorReveal]), so it is still
 +//     lit if you come back before it ran out and faded if you come back after.
-+//   - Fades To: how far auto-hide fades it: 0% = gone, or a faint 10-90%.
++//   - Fades To: how far auto-hide fades it: 0% = gone, a faint 10-90%, or a custom percent.
 +//   - Fade: Smooth (animated; also follows the system animation scale) or Instant (pops on and
 +//     off in one frame, so e-ink screens don't flicker through grey in-between frames).
-+//   - Opacity: how visible the whole counter is while shown.
++//   - Opacity: how visible the whole counter is while shown: 10-100%, or a custom percent.
++//   Both percent rows pick from a list in steps of 10 plus Custom ([showPercentPicker]).
 +//   - Dot style: Classic (vanilla) or Pill (small dimmed dots, the current page drawn as a
 +//     long pill, on a translucent backing).
 +// Settings rows are marked ✦ and indented under "Enable Page Indicator" ([PatcherSubSetting]).
 +// Upstream files only get small hooks: Prefs (6 values), HomeUI (one call), SettingsFragment (6 rows),
 +// MainViewModel (next/previous page mark a page change).
 +
++import android.content.Context
 +import android.content.SharedPreferences
++import android.os.Handler
++import android.os.Looper
++import android.widget.Toast
 +import android.os.SystemClock
 +import android.view.ViewTreeObserver
 +import androidx.compose.animation.core.Animatable
@@ -156,6 +163,9 @@ index 0000000..f5c2225
 +import com.github.gezimos.inkos.style.rememberScreenScale
 +import com.github.gezimos.inkos.style.scaled
 +import com.github.gezimos.inkos.ui.compose.PageIndicator
++import com.github.gezimos.inkos.ui.dialogs.ComposeDialogManager
++import com.github.gezimos.inkos.ui.dialogs.SingleChoiceSheet
++import com.github.gezimos.inkos.R
 +import kotlinx.coroutines.delay
 +
 +object PageIndicatorOptions {
@@ -179,12 +189,18 @@ index 0000000..f5c2225
 +    const val STYLE_PILL = 1
 +    const val STYLE_COUNT = 2
 +
-+    const val OPACITY_MIN = 10
++    /** Opacity in percent: presets 10-100 in steps of 10, or Custom 1-100. */
++    const val OPACITY_MIN = 1
 +    const val OPACITY_MAX = 100
++    val OPACITY_PRESETS = (10..100 step 10).toList()
 +
-+    /** Auto-hide fades to this opacity, in percent; 0 = gone. */
++    /** Auto-hide fades to this opacity, in percent; 0 = gone. Presets 0-90, or Custom 0-100. */
 +    const val FADED_OPACITY_MIN = 0
-+    const val FADED_OPACITY_MAX = 90
++    const val FADED_OPACITY_MAX = 100
++    val FADED_OPACITY_PRESETS = (0..90 step 10).toList()
++
++    /** Marks the "Custom..." row in a percent list. */
++    const val PERCENT_CUSTOM = -1
 +
 +    const val FADE_SMOOTH = 0
 +    const val FADE_INSTANT = 1
@@ -415,11 +431,63 @@ index 0000000..f5c2225
 +        content()
 +    }
 +}
++
++/**
++ * A percent picker: [presets] (steps of 10) plus "Custom..." for any whole percent in
++ * [min]..[max], typed in. [label] formats a value (e.g. 0 as "Nothing"); [title] heads the
++ * list and [customTitle] the number box.
++ */
++fun showPercentPicker(
++    dialogs: ComposeDialogManager,
++    context: Context,
++    title: String,
++    customTitle: String,
++    presets: List<Int>,
++    min: Int,
++    max: Int,
++    current: Int,
++    label: (Int) -> String,
++    onPick: (Int) -> Unit
++) {
++    val custom = PageIndicatorOptions.PERCENT_CUSTOM
++    val options = presets + custom
++    val selected = presets.indexOf(current).let { if (it >= 0) it else options.lastIndex }
++    val customLabel = if (current in presets) context.getString(R.string.page_indicator_percent_custom)
++        else context.getString(R.string.page_indicator_percent_custom_value, current)
++    dialogs.showSheet {
++        SingleChoiceSheet(
++            title = title,
++            options = options,
++            selectedIndex = selected,
++            optionLabel = { if (it == custom) customLabel else label(it) },
++            // "Custom" opens the number box itself instead of just closing the list.
++            nonSelectable = { it == custom },
++            onSelect = { option, _ ->
++                if (option != custom) {
++                    onPick(option)
++                } else {
++                    dialogs.dismissAll()
++                    // One sheet at a time: open the box once the list has gone.
++                    Handler(Looper.getMainLooper()).post {
++                        dialogs.showInputDialog(context, customTitle, current.toString()) { text ->
++                            val value = text.trim().removeSuffix("%").trim().toIntOrNull()
++                            if (value != null && value in min..max) onPick(value)
++                            else Toast.makeText(context,
++                                context.getString(R.string.page_indicator_percent_invalid, min, max),
++                                Toast.LENGTH_SHORT).show()
++                        }
++                    }
++                }
++            },
++            onDismiss = { dialogs.dismissAll() }
++        )
++    }
++}
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt b/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt
-index 730e996..09b3d16 100644
+index 730e996..982ffc2 100644
 --- a/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt
-@@ -963,6 +963,82 @@ class SettingsFragment : Fragment() {
+@@ -963,6 +963,84 @@ class SettingsFragment : Fragment() {
              SettingsSwitch(text = stringResource(R.string.enable_home_pager), fontSize = titleFontSize,
                  description = stringResource(R.string.desc_page_indicator),
                  defaultState = homeUiState.pageIndicatorVisible, onCheckedChange = { viewModel.setPageIndicatorVisible(it) })
@@ -455,9 +523,10 @@ index 730e996..09b3d16 100644
 +                    option = fadedOpacityLabel(pageIndicatorFadedOpacity),
 +                    description = stringResource(R.string.desc_page_indicator_faded),
 +                    enabled = pageIndicatorAutoHideOn, fontSize = titleFontSize, onClick = {
-+                        dialogBuilder.showSliderDialog(requireContext(), getString(R.string.page_indicator_faded_dialog_title),
-+                            PageIndicatorOptions.FADED_OPACITY_MIN, PageIndicatorOptions.FADED_OPACITY_MAX, pageIndicatorFadedOpacity, step = 10,
-+                            valueFormatter = fadedOpacityLabel) {
++                        showPercentPicker(dialogBuilder, requireContext(), getString(R.string.page_indicator_faded_dialog_title),
++                            getString(R.string.page_indicator_faded_custom_title), PageIndicatorOptions.FADED_OPACITY_PRESETS,
++                            PageIndicatorOptions.FADED_OPACITY_MIN, PageIndicatorOptions.FADED_OPACITY_MAX, pageIndicatorFadedOpacity,
++                            fadedOpacityLabel) {
 +                            pageIndicatorFadedOpacity = it
 +                            prefs.pageIndicatorFadedOpacity = it
 +                        }
@@ -480,9 +549,10 @@ index 730e996..09b3d16 100644
 +                    option = "$pageIndicatorOpacity%",
 +                    description = stringResource(R.string.desc_page_indicator_opacity),
 +                    enabled = homeUiState.pageIndicatorVisible, fontSize = titleFontSize, onClick = {
-+                        dialogBuilder.showSliderDialog(requireContext(), getString(R.string.page_indicator_opacity_dialog_title),
-+                            PageIndicatorOptions.OPACITY_MIN, PageIndicatorOptions.OPACITY_MAX, pageIndicatorOpacity, step = 10,
-+                            valueFormatter = { "$it%" }) {
++                        showPercentPicker(dialogBuilder, requireContext(), getString(R.string.page_indicator_opacity_dialog_title),
++                            getString(R.string.page_indicator_opacity_custom_title), PageIndicatorOptions.OPACITY_PRESETS,
++                            PageIndicatorOptions.OPACITY_MIN, PageIndicatorOptions.OPACITY_MAX, pageIndicatorOpacity,
++                            { "$it%" }) {
 +                            pageIndicatorOpacity = it
 +                            prefs.pageIndicatorOpacity = it
 +                        }
@@ -541,10 +611,10 @@ index c82a0ba..89cb1e5 100644
          }
 diff --git a/app/src/main/res/values/strings_page_indicator.xml b/app/src/main/res/values/strings_page_indicator.xml
 new file mode 100644
-index 0000000..a9edf77
+index 0000000..b11b69d
 --- /dev/null
 +++ b/app/src/main/res/values/strings_page_indicator.xml
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,41 @@
 +<?xml version="1.0" encoding="utf-8"?>
 +<!-- inkOS-Patcher: page-indicator-options patch. Kept out of strings.xml so upstream edits never conflict.
 +     Row titles are short because the rows sit indented under "Enable Page Indicator"; the trailing
@@ -565,6 +635,7 @@ index 0000000..a9edf77
 +    <string name="page_indicator_faded_dialog_title">Page Indicator Fades To</string>
 +    <string name="desc_page_indicator_faded">How visible it stays after auto-hide</string>
 +    <string name="page_indicator_faded_nothing">Nothing</string>
++    <string name="page_indicator_faded_custom_title">Page Indicator Fades To (%)</string>
 +
 +    <string name="page_indicator_fade_title">Fade ✦</string>
 +    <string name="desc_page_indicator_fade">Instant suits e-ink (no grey flicker)</string>
@@ -574,6 +645,11 @@ index 0000000..a9edf77
 +    <string name="page_indicator_opacity_title">Opacity ✦</string>
 +    <string name="page_indicator_opacity_dialog_title">Page Indicator Opacity</string>
 +    <string name="desc_page_indicator_opacity">How visible the page dots are</string>
++    <string name="page_indicator_opacity_custom_title">Page Indicator Opacity (%)</string>
++
++    <string name="page_indicator_percent_custom">Custom…</string>
++    <string name="page_indicator_percent_custom_value">Custom (%1$d%%)</string>
++    <string name="page_indicator_percent_invalid">Enter a number from %1$d to %2$d</string>
 +
 +    <string name="page_indicator_style_title">Style ✦</string>
 +    <string name="desc_page_indicator_style">Pill: the current page is a long pill</string>

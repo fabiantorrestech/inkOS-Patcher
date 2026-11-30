@@ -1,4 +1,4 @@
-From fc2964240966f5a0eea214e7972891a1f458ae1b Mon Sep 17 00:00:00 2001
+From 30d04c363e73ce45863f077dca64089bb0301c15 Mon Sep 17 00:00:00 2001
 From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 15:16:03 +0000
 Subject: [PATCH] Home: Android widget fades when idle, tap or Touch Area
@@ -11,7 +11,7 @@ Adds "Fade When Idle ✦" under the Android widget's settings in
 Settings > Home (shown when the bottom widget is an Android widget):
 - Off (default, vanilla), Timed or Toggle.
 - Timed: the widget sits faded; any touch on it or its Touch Area (the
-  start of a swipe too) lights it for "Stays Lit" (5 s, 10 s, 30 s, 1 min, 5 min, 10 min, 30 min;
+  start of a swipe too) lights it for "Stays Lit" (3 s, 5 s, 10 s, 30 s, 1 min, 5 min, 10 min, 30 min;
   default 30 s). Using the lit widget restarts the time. The time runs
   on the clock for the whole app process, so it keeps counting while
   another app is open.
@@ -24,7 +24,11 @@ Settings > Home (shown when the bottom widget is an Android widget):
 - Fades To: Nothing or 10-90% in steps of 10, or Custom (any 0-100%
   typed in); default 40%. Touch Area: room left, right and below the
   widget (0-48 dp, default 16; Toggle uses at least 8), never above it
-  where the apps are. Fade: Smooth or Instant (e-ink).
+  where the apps are. Fade: Smooth (250 ms each way) or Instant (e-ink). Blur: Off
+  (default), Light 4 dp, Medium 8 dp, Strong 16 dp; the blur moves with the
+  fade in half its time, so it is fully blurred before the fade ends and
+  sharp before the widget is fully lit (Android 12+; older
+  versions just fade).
 - Returning Home or a rebuilt Home never lights it up by itself.
 - Swipes On Widget ✦ (any fade mode, even Off): Widget (default) means a
   touch that starts on the widget belongs to it, so scrolling a list
@@ -42,11 +46,11 @@ skips touches that start on the widget.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  .../gezimos/inkos/ui/SettingsFragment.kt      |   1 +
- .../com/github/gezimos/inkos/ui/WidgetFade.kt | 544 ++++++++++++++++++
+ .../com/github/gezimos/inkos/ui/WidgetFade.kt | 594 ++++++++++++++++++
  .../gezimos/inkos/ui/compose/GestureHelper.kt |   7 +
  .../github/gezimos/inkos/ui/compose/HomeUI.kt |   8 +
- .../main/res/values/strings_widget_fade.xml   |  40 ++
- 5 files changed, 600 insertions(+)
+ .../main/res/values/strings_widget_fade.xml   |  47 ++
+ 5 files changed, 657 insertions(+)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/WidgetFade.kt
  create mode 100644 app/src/main/res/values/strings_widget_fade.xml
 
@@ -64,10 +68,10 @@ index 730e996..ea2078b 100644
                          title = stringResource(R.string.remove_android_widget), option = "", fontSize = titleFontSize,
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/WidgetFade.kt b/app/src/main/java/com/github/gezimos/inkos/ui/WidgetFade.kt
 new file mode 100644
-index 0000000..5185806
+index 0000000..b61cfdb
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/WidgetFade.kt
-@@ -0,0 +1,544 @@
+@@ -0,0 +1,594 @@
 +package com.github.gezimos.inkos.ui
 +
 +// inkOS-Patcher: widget-fade patch.
@@ -79,6 +83,8 @@ index 0000000..5185806
 +//     Area fades it again (taps on the lit widget itself go to the widget). Forgotten, it fades by
 +//     itself once it has gone unused for the "Stays Lit" time.
 +//   - Fades To: 0-90% in steps of 10, or a custom 0-100%.
++//   - Blur: Off, Light, Medium or Strong; it blurs as it fades and sharpens as it lights up
++//     (Android 12+; older versions just fade).
 +//   - Swipes On Widget (any fade mode, even Off): Widget (default) = a touch that starts on the
 +//     widget belongs to it, so scrolling a list widget never pages Home or runs a swipe action;
 +//     Home = stock (Home's gestures see every touch). GestureHelper asks [WidgetFade.ownsTouch].
@@ -119,6 +125,8 @@ index 0000000..5185806
 +import androidx.compose.ui.Modifier
 +import androidx.compose.ui.geometry.Offset
 +import androidx.compose.ui.geometry.Rect
++import androidx.compose.ui.graphics.BlurEffect
++import androidx.compose.ui.graphics.TileMode
 +import androidx.compose.ui.graphics.graphicsLayer
 +import androidx.compose.ui.input.pointer.PointerInputScope
 +import androidx.compose.ui.input.pointer.pointerInput
@@ -139,7 +147,9 @@ index 0000000..5185806
 +import com.github.gezimos.inkos.ui.compose.SettingsComposable
 +import com.github.gezimos.inkos.ui.dialogs.ComposeDialogManager
 +import com.github.gezimos.inkos.ui.dialogs.SingleChoiceSheet
++import kotlinx.coroutines.coroutineScope
 +import kotlinx.coroutines.delay
++import kotlinx.coroutines.launch
 +import kotlin.math.roundToInt
 +
 +object WidgetFade {
@@ -149,7 +159,12 @@ index 0000000..5185806
 +    const val KEY_TOUCH_AREA = "ANDROID_WIDGET_TOUCH_AREA"
 +    const val KEY_FADE_STYLE = "ANDROID_WIDGET_FADE_STYLE"
 +    const val KEY_SWIPES = "ANDROID_WIDGET_SWIPES"
-+    private val KEYS = setOf(KEY_MODE, KEY_FADED_OPACITY, KEY_LIT_SECONDS, KEY_TOUCH_AREA, KEY_FADE_STYLE, KEY_SWIPES)
++    const val KEY_BLUR = "ANDROID_WIDGET_BLUR"
++    private val KEYS = setOf(KEY_MODE, KEY_FADED_OPACITY, KEY_LIT_SECONDS, KEY_TOUCH_AREA, KEY_FADE_STYLE, KEY_SWIPES, KEY_BLUR)
++
++    /** Blur while faded, in dp at fully faded: Off, Light, Medium, Strong. */
++    val BLUR_DP = listOf(0, 4, 8, 16)
++    const val BLUR_DEFAULT = 0
 +
 +    /** Swipes On Widget: who gets a touch that starts on the widget. */
 +    const val SWIPES_WIDGET = 0
@@ -171,7 +186,7 @@ index 0000000..5185806
 +    const val FADED_CUSTOM = -1
 +
 +    /** "Stays Lit" choices in seconds: Timed's lit time, and Toggle's fade-by-itself time. */
-+    val LIT_SECONDS = listOf(5, 10, 30, 60, 300, 600, 1800)
++    val LIT_SECONDS = listOf(3, 5, 10, 30, 60, 300, 600, 1800)
 +    const val LIT_DEFAULT = 30
 +
 +    /** Touch Area in dp. Toggle needs some, or a lit widget could never be faded again. */
@@ -186,7 +201,10 @@ index 0000000..5185806
 +    const val FADE_STYLE_COUNT = 2
 +
 +    const val FADE_IN_MS = 250
-+    const val FADE_OUT_MS = 600
++    /** Same as fading in, so both directions feel alike. */
++    const val FADE_OUT_MS = FADE_IN_MS
++    /** The blur moves in this share of the fade's time, so it settles before the fade does. */
++    const val BLUR_TIME_SHARE = 0.5f
 +
 +    fun isOptionKey(key: String?): Boolean = key in KEYS
 +
@@ -246,7 +264,8 @@ index 0000000..5185806
 +    val litSeconds: Int,
 +    val touchArea: Int,
 +    val fadeStyle: Int,
-+    val swipes: Int
++    val swipes: Int,
++    val blurDp: Int
 +) {
 +    companion object {
 +        fun read(sp: SharedPreferences) = WidgetFadeSettings(
@@ -259,7 +278,8 @@ index 0000000..5185806
 +            fadeStyle = sp.getInt(WidgetFade.KEY_FADE_STYLE, WidgetFade.FADE_SMOOTH)
 +                .coerceIn(0, WidgetFade.FADE_STYLE_COUNT - 1),
 +            swipes = sp.getInt(WidgetFade.KEY_SWIPES, WidgetFade.SWIPES_WIDGET)
-+                .coerceIn(0, WidgetFade.SWIPES_COUNT - 1)
++                .coerceIn(0, WidgetFade.SWIPES_COUNT - 1),
++            blurDp = sp.getInt(WidgetFade.KEY_BLUR, WidgetFade.BLUR_DEFAULT).coerceIn(0, 32)
 +        )
 +    }
 +}
@@ -300,6 +320,7 @@ index 0000000..5185806
 +    val on = active && settings.mode != WidgetFade.MODE_OFF
 +    val toggleMode = settings.mode == WidgetFade.MODE_TOGGLE
 +    val fadedAlpha = settings.fadedOpacity / 100f
++    val blurDp = settings.blurDp.toFloat()
 +    val litMs = settings.litSeconds * 1000L
 +    val instant = settings.fadeStyle == WidgetFade.FADE_INSTANT
 +    val toggledAt = WidgetFade.lastToggleAt
@@ -314,24 +335,32 @@ index 0000000..5185806
 +        else -> changedAt + litMs - SystemClock.elapsedRealtime()
 +    }
 +
-+    // Starts where the state says: a new or rebuilt Home does not light up by itself.
-+    val alpha = remember { Animatable(if (remainingMs() > 0) 1f else fadedAlpha) }
++    // How lit the widget is: 1 = lit, 0 = faded (Fades To opacity, plus Blur). Starts where the
++    // state says: a new or rebuilt Home does not light up by itself.
++    val litness = remember { Animatable(if (remainingMs() > 0) 1f else 0f) }
++    // The same for the blur alone (1 = sharp), moved faster than the fade ([BLUR_TIME_SHARE]).
++    val sharpness = remember { Animatable(litness.value) }
 +    var lit by remember { mutableStateOf(remainingMs() > 0) }
++    suspend fun snapAll(target: Float) { litness.snapTo(target); sharpness.snapTo(target) }
++    suspend fun animateAll(target: Float, ms: Int) = coroutineScope {
++        launch { litness.animateTo(target, tween(ms)) }
++        launch { sharpness.animateTo(target, tween((ms * WidgetFade.BLUR_TIME_SHARE).toInt())) }
++    }
 +    LaunchedEffect(on, changedAt, toggledOn, settings, focusGainCount) {
 +        val remaining = remainingMs()
 +        lit = remaining > 0
 +        // Toggle ran out while Home was away: switch it off, so the next tap turns it on.
 +        if (on && toggleMode && toggledOn && !lit) WidgetFade.setToggled(false)
-+        val target = if (lit) 1f else fadedAlpha
++        val target = if (lit) 1f else 0f
 +        // Only a tap happening right now fades; returning Home or a settings change just puts
 +        // the widget where it should be.
-+        if (instant || !WidgetFade.isFresh(changedAt)) alpha.snapTo(target)
-+        else alpha.animateTo(target, tween(WidgetFade.FADE_IN_MS))
++        if (instant || !WidgetFade.isFresh(changedAt)) snapAll(target)
++        else animateAll(target, WidgetFade.FADE_IN_MS)
 +        if (lit && remaining != Long.MAX_VALUE) {
 +            delay(remainingMs().coerceAtLeast(0))
 +            lit = false
-+            if (instant) alpha.snapTo(fadedAlpha)
-+            else alpha.animateTo(fadedAlpha, tween(WidgetFade.FADE_OUT_MS))
++            if (instant) snapAll(0f)
++            else animateAll(0f, WidgetFade.FADE_OUT_MS)
 +            if (toggleMode) WidgetFade.setToggled(false)
 +        }
 +    }
@@ -398,7 +427,16 @@ index 0000000..5185806
 +            Box(
 +                modifier = Modifier
 +                    .fillMaxWidth()
-+                    .graphicsLayer { this.alpha = if (on) alpha.value else 1f }
++                    // Read while drawing, so the fade redraws the layer without recomposing.
++                    .graphicsLayer {
++                        val faded = if (on) 1f - litness.value else 0f
++                        this.alpha = 1f - faded * (1f - fadedAlpha)
++                        // Blur grows as it fades and clears as it lights (Android 12+ only;
++                        // older versions ignore render effects and just fade).
++                        val blurred = if (on) 1f - sharpness.value else 0f
++                        val radiusPx = (blurDp * blurred).dp.toPx()
++                        renderEffect = if (radiusPx >= 0.5f) BlurEffect(radiusPx, radiusPx, TileMode.Decal) else null
++                    }
 +            ) {
 +                content()
 +            }
@@ -577,6 +615,22 @@ index 0000000..5185806
 +            }
 +        )
 +    }
++    val blurLabels = listOf(
++        stringResource(R.string.widget_fade_blur_off),
++        stringResource(R.string.widget_fade_blur_light),
++        stringResource(R.string.widget_fade_blur_medium),
++        stringResource(R.string.widget_fade_blur_strong)
++    )
++    val blurIndex = WidgetFade.BLUR_DP.indexOf(settings.blurDp).coerceAtLeast(0)
++    Indented(2) {
++        SettingsComposable.SettingsSelect(
++            title = stringResource(R.string.widget_fade_blur_title),
++            option = blurLabels[blurIndex],
++            description = stringResource(R.string.desc_widget_fade_blur),
++            enabled = fadeOn, fontSize = titleFontSize,
++            onClick = { put(WidgetFade.KEY_BLUR, WidgetFade.BLUR_DP[(blurIndex + 1) % WidgetFade.BLUR_DP.size]) }
++        )
++    }
 +    Indented(2) {
 +        SettingsComposable.SettingsSelect(
 +            title = stringResource(R.string.widget_fade_lit_title),
@@ -658,10 +712,10 @@ index c82a0ba..00307c6 100644
                      Spacer(modifier = Modifier.height(12.dp.scaled(screenScale)))
 diff --git a/app/src/main/res/values/strings_widget_fade.xml b/app/src/main/res/values/strings_widget_fade.xml
 new file mode 100644
-index 0000000..a48b6f8
+index 0000000..1cb507b
 --- /dev/null
 +++ b/app/src/main/res/values/strings_widget_fade.xml
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,47 @@
 +<?xml version="1.0" encoding="utf-8"?>
 +<!-- inkOS-Patcher: widget-fade patch. Kept out of strings.xml so upstream edits never conflict.
 +     The trailing star marks settings added by inkOS-Patcher. Dialog titles keep the full name. -->
@@ -685,6 +739,13 @@ index 0000000..a48b6f8
 +    <string name="widget_fade_faded_custom_value">Custom (%1$d%%)</string>
 +    <string name="widget_fade_faded_custom_title">Widget Fades To (%)</string>
 +    <string name="widget_fade_faded_custom_invalid">Enter a number from %1$d to %2$d</string>
++
++    <string name="widget_fade_blur_title">Blur ✦</string>
++    <string name="desc_widget_fade_blur">Blurs it as it fades, sharp again when lit (Android 12+)</string>
++    <string name="widget_fade_blur_off">Off</string>
++    <string name="widget_fade_blur_light">Light</string>
++    <string name="widget_fade_blur_medium">Medium</string>
++    <string name="widget_fade_blur_strong">Strong</string>
 +
 +    <string name="widget_fade_lit_title">Stays Lit ✦</string>
 +    <string name="desc_widget_fade_lit">How long it stays lit after a tap or use. Toggle fades by itself after this too</string>
