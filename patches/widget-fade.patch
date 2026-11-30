@@ -1,4 +1,4 @@
-From 8837fe8f387240f9f08483d0e332f2b84b72fe4e Mon Sep 17 00:00:00 2001
+From fc2964240966f5a0eea214e7972891a1f458ae1b Mon Sep 17 00:00:00 2001
 From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 15:16:03 +0000
 Subject: [PATCH] Home: Android widget fades when idle, tap or Touch Area
@@ -18,8 +18,9 @@ Settings > Home (shown when the bottom widget is an Android widget):
 - Toggle: any touch on the faded widget or its Touch Area lights it; a
   real tap (not a swipe) on the Touch Area fades it again. Forgotten, it fades by itself once
   unused for the Stays Lit time.
-- The first touch on a faded widget only lights it up; it never presses
-  a button inside the widget.
+- The waking touch also goes to the widget: a swipe scrolls it, a tap
+  presses what is under the finger. Touches are watched from the
+  widget's parent, never consumed.
 - Fades To: Nothing or 10-90% in steps of 10, or Custom (any 0-100%
   typed in); default 40%. Touch Area: room left, right and below the
   widget (0-48 dp, default 16; Toggle uses at least 8), never above it
@@ -41,11 +42,11 @@ skips touches that start on the widget.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  .../gezimos/inkos/ui/SettingsFragment.kt      |   1 +
- .../com/github/gezimos/inkos/ui/WidgetFade.kt | 560 ++++++++++++++++++
+ .../com/github/gezimos/inkos/ui/WidgetFade.kt | 544 ++++++++++++++++++
  .../gezimos/inkos/ui/compose/GestureHelper.kt |   7 +
  .../github/gezimos/inkos/ui/compose/HomeUI.kt |   8 +
  .../main/res/values/strings_widget_fade.xml   |  40 ++
- 5 files changed, 616 insertions(+)
+ 5 files changed, 600 insertions(+)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/WidgetFade.kt
  create mode 100644 app/src/main/res/values/strings_widget_fade.xml
 
@@ -63,17 +64,17 @@ index 730e996..ea2078b 100644
                          title = stringResource(R.string.remove_android_widget), option = "", fontSize = titleFontSize,
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/WidgetFade.kt b/app/src/main/java/com/github/gezimos/inkos/ui/WidgetFade.kt
 new file mode 100644
-index 0000000..0ec6b30
+index 0000000..5185806
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/WidgetFade.kt
-@@ -0,0 +1,560 @@
+@@ -0,0 +1,544 @@
 +package com.github.gezimos.inkos.ui
 +
 +// inkOS-Patcher: widget-fade patch.
 +// "Fade When Idle" for the Android widget at the bottom of Home:
 +//   - Timed: the widget sits faded. Any touch on it (or on its Touch Area), a swipe included,
-+//     lights it up for the "Stays Lit" time; using the lit widget restarts that time. The first
-+//     touch on a faded widget only lights it up, it never presses a button inside the widget.
++//     lights it up for the "Stays Lit" time; using the lit widget restarts that time. The waking
++//     touch also goes to the widget: a swipe scrolls it, a tap presses what is under it.
 +//   - Toggle: any touch on the faded widget or its Touch Area lights it up; a tap on the Touch
 +//     Area fades it again (taps on the lit widget itself go to the widget). Forgotten, it fades by
 +//     itself once it has gone unused for the "Stays Lit" time.
@@ -280,7 +281,7 @@ index 0000000..0ec6b30
 +
 +/**
 + * Wraps HomeUI's Android widget. [widgetHeight] (dp), [marginStart] and [marginEnd] (percent of
-+ * the width) are the values HomeUI passes to the widget, so the faded-tap catcher and the Touch
++ * the width) are the values HomeUI passes to the widget, so the touch watcher and the Touch
 + * Area match its box. [active] = a widget is set and Home is not in edit mode.
 + */
 +@Composable
@@ -374,16 +375,17 @@ index 0000000..0ec6b30
 +                        WidgetFade.setOwnedRect(ownerToken, Rect(left, origin.y, left + widgetWPx, origin.y + widgetHPx))
 +                    }
 +                }
-+                // Using the lit widget keeps it lit (Timed) or restarts the fade-by-itself time
-+                // (Toggle). Watched from here, the parent of the widget and the Touch Area, and
-+                // counted only inside the widget's own box; nothing is consumed.
++                // Touches on the widget's own box: one on a faded widget wakes it, one on a lit
++                // widget keeps it lit (Timed) or restarts the fade-by-itself time (Toggle).
++                // Watched from here, the parent of the widget and the Touch Area, so the widget
++                // still gets every touch, the waking one included; nothing is consumed.
 +                .then(
-+                    if (on && lit) Modifier.pointerInput(startPx, widgetWPx, widgetHPx) {
-+                        keepLitWhileUsed(startPx, widgetWPx, widgetHPx)
++                    if (on) Modifier.pointerInput(startPx, widgetWPx, widgetHPx, toggleMode) {
++                        watchWidgetTouches(startPx, widgetWPx, widgetHPx, isLit, wake)
 +                    } else Modifier
 +                )
 +        ) {
-+            // Touch Area, drawn under the widget so taps on a lit widget still reach the widget.
++            // Touch Area, drawn under the widget so touches on the widget always reach it.
 +            // Grows left, right and down only.
 +            if (on && touchPx > 0) {
 +                Box(
@@ -400,15 +402,6 @@ index 0000000..0ec6b30
 +            ) {
 +                content()
 +            }
-+
-+            // Faded: the first tap only lights the widget up; it never reaches the widget's buttons.
-+            if (on && !lit) {
-+                Box(
-+                    modifier = Modifier
-+                        .overlayRect(startPx, 0, widgetWPx, widgetHPx)
-+                        .pointerInput(toggleMode) { wakeOnTouch(wake) }
-+                )
-+            }
 +        }
 +    }
 +}
@@ -422,18 +415,6 @@ index 0000000..0ec6b30
 +        val placeable = measurable.measure(Constraints.fixed(width.coerceAtLeast(0), height.coerceAtLeast(0)))
 +        layout(0, 0) { placeable.place(x, y) }
 +    }
-+
-+/**
-+ * The faded widget: any touch wakes it as soon as the finger lands, a swipe included. Nothing is
-+ * consumed, so a Home swipe that starts here still works; the widget itself only gets touches
-+ * from the next one on.
-+ */
-+private suspend fun PointerInputScope.wakeOnTouch(wake: () -> Unit) {
-+    awaitEachGesture {
-+        awaitFirstDown(requireUnconsumed = false)
-+        wake()
-+    }
-+}
 +
 +/**
 + * The Touch Area. Faded: any touch wakes the widget as soon as the finger lands. Lit: Timed
@@ -450,13 +431,17 @@ index 0000000..0ec6b30
 +}
 +
 +/**
-+ * Every touch inside the widget's box ([x], [width] x [height] px, from the top) restarts the
-+ * Stays Lit time, also when the finger lifts.
++ * Touches inside the widget's box ([x], [width] x [height] px, from the top). Faded: wakes it the
++ * moment the finger lands, a swipe included, and the widget gets that same touch (it scrolls or
++ * presses what is under the finger). Lit: restarts the Stays Lit time, also when the finger lifts.
 + */
-+private suspend fun PointerInputScope.keepLitWhileUsed(x: Int, width: Int, height: Int) {
++private suspend fun PointerInputScope.watchWidgetTouches(
++    x: Int, width: Int, height: Int, isLit: () -> Boolean, wake: () -> Unit
++) {
 +    awaitEachGesture {
 +        val p = awaitFirstDown(requireUnconsumed = false).position
 +        if (p.x < x || p.x >= x + width || p.y < 0 || p.y >= height) return@awaitEachGesture
++        if (!isLit()) wake()
 +        WidgetFade.tapped()
 +        try {
 +            waitForUpOrCancellation()

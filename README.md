@@ -90,7 +90,7 @@ Builds [inkOS](https://github.com/gezimos/inkOS) releases with eight extra patch
   | Timed | Touch the faded widget (or its Touch Area), even just starting a swipe, and it lights up for the Stays Lit time. Using the lit widget restarts that time. The time keeps counting while you are in an app: come back in time and it is still lit, come back later and it is faded. |
   | Toggle | Touch the faded widget (or its Touch Area), even just starting a swipe, to light it. Tap the Touch Area to fade it again (taps on the lit widget go to the widget). If you forget, it fades by itself once unused for the Stays Lit time. Toggle always has at least +8 dp of Touch Area. |
 
-  The first touch on a faded widget only lights it up, so you never press a widget button by accident; a swipe near a lit widget never turns Toggle off. Swipes that start on it still work. Edit mode always shows it fully.
+  The touch that wakes a faded widget also goes to the widget: a swipe scrolls it right away, a tap presses what is under your finger. A swipe near a lit widget never turns Toggle off. Edit mode always shows it fully.
 
 Unofficial build, not made by the inkOS developer. Supports inkOS **v0.6 and later**.
 
@@ -199,7 +199,7 @@ Only the page indicator beside the home apps changes. The bottom "Page Dots" wid
 
 ### What the widget-fade patch changes
 
-- **New file `ui/WidgetFade.kt`.** The five settings (read straight from the settings file, so `Prefs.kt` is untouched), the lit/faded state (`WidgetFade`, on the clock, for the whole app), `WidgetFadeBox` (the fade, the faded-tap catcher and the Touch Area around the widget) and `WidgetFadeRows` (the settings rows).
+- **New file `ui/WidgetFade.kt`.** The six settings (read straight from the settings file, so `Prefs.kt` is untouched), the lit/faded state (`WidgetFade`, on the clock, for the whole app), `WidgetFadeBox` (the fade, the touch watcher and the Touch Area around the widget) and `WidgetFadeRows` (the settings rows).
 - **New file `res/values/strings_widget_fade.xml`.** Its strings.
 - **`HomeUI.kt`.** The Android widget call is wrapped in `WidgetFadeBox { ... }`.
 - **`SettingsFragment.kt`.** One call draws the rows under the Android widget settings.
