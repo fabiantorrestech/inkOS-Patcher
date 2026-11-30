@@ -78,6 +78,7 @@ Builds [inkOS](https://github.com/gezimos/inkOS) releases with eight extra patch
 
   | Setting | Choices |
   | --- | --- |
+  | Swipes On Widget ✦ | **Widget**: a swipe that starts on the widget belongs to it, so scrolling a list widget never changes Home pages or runs a swipe action. Home: stock (Home sees every swipe). Works with any fade mode, even Off. |
   | Fade When Idle ✦ | **Off** (stock), Timed, Toggle |
   | &nbsp;&nbsp;Fades To ✦ | Nothing, 10–90% in steps of 10 (**40%**), or **Custom…** (type any 0–100%): how visible it is while faded |
   | &nbsp;&nbsp;Stays Lit ✦ | 5s, 10s, **30s**, 1 min, 5 min, 10 min, 30 min: how long it stays lit after a tap or use (Toggle: how long until it fades by itself) |
@@ -202,7 +203,8 @@ Only the page indicator beside the home apps changes. The bottom "Page Dots" wid
 - **New file `res/values/strings_widget_fade.xml`.** Its strings.
 - **`HomeUI.kt`.** The Android widget call is wrapped in `WidgetFadeBox { ... }`.
 - **`SettingsFragment.kt`.** One call draws the rows under the Android widget settings.
-- **Stored settings:** `ANDROID_WIDGET_FADE_MODE`, `_FADED_OPACITY`, `_LIT_SECONDS`, `_TOUCH_AREA`, `_FADE_STYLE` (backed up, in theme exports and per launcher profile).
+- **`GestureHelper.kt`.** A few lines: a touch that starts on the widget is skipped by Home's gestures (Swipes On Widget = Widget).
+- **Stored settings:** `ANDROID_WIDGET_FADE_MODE`, `_FADED_OPACITY`, `_LIT_SECONDS`, `_TOUCH_AREA`, `_FADE_STYLE` (backed up, in theme exports and per launcher profile), `ANDROID_WIDGET_SWIPES` (backed up).
 
 ## Installing
 

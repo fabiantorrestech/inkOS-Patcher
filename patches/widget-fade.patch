@@ -1,4 +1,4 @@
-From c79121b651dc73d08c93d1f36c299e7cb7725d11 Mon Sep 17 00:00:00 2001
+From 8837fe8f387240f9f08483d0e332f2b84b72fe4e Mon Sep 17 00:00:00 2001
 From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 15:16:03 +0000
 Subject: [PATCH] Home: Android widget fades when idle, tap or Touch Area
@@ -25,20 +25,27 @@ Settings > Home (shown when the bottom widget is an Android widget):
   widget (0-48 dp, default 16; Toggle uses at least 8), never above it
   where the apps are. Fade: Smooth or Instant (e-ink).
 - Returning Home or a rebuilt Home never lights it up by itself.
-Touches are watched, not consumed, so swipes that start on the widget
-area still work. Edit mode and the empty "Tap to choose widget" box are
+- Swipes On Widget ✦ (any fade mode, even Off): Widget (default) means a
+  touch that starts on the widget belongs to it, so scrolling a list
+  widget never pages Home or runs a swipe action; Home keeps stock
+  behavior. GestureHelper skips such touches (WidgetFade.ownsTouch, root
+  coordinates like stock's own swipe exclusion).
+Touch Area touches are watched, not consumed, so swipes that start there
+still work. Edit mode and the empty "Tap to choose widget" box are
 never faded.
 
 Logic, rows and state live in ui/WidgetFade.kt; HomeUI wraps the widget
-call and SettingsFragment makes one call for the rows.
+call, SettingsFragment makes one call for the rows, and GestureHelper
+skips touches that start on the widget.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  .../gezimos/inkos/ui/SettingsFragment.kt      |   1 +
- .../com/github/gezimos/inkos/ui/WidgetFade.kt | 494 ++++++++++++++++++
+ .../com/github/gezimos/inkos/ui/WidgetFade.kt | 560 ++++++++++++++++++
+ .../gezimos/inkos/ui/compose/GestureHelper.kt |   7 +
  .../github/gezimos/inkos/ui/compose/HomeUI.kt |   8 +
- .../main/res/values/strings_widget_fade.xml   |  35 ++
- 4 files changed, 538 insertions(+)
+ .../main/res/values/strings_widget_fade.xml   |  40 ++
+ 5 files changed, 616 insertions(+)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/WidgetFade.kt
  create mode 100644 app/src/main/res/values/strings_widget_fade.xml
 
@@ -56,10 +63,10 @@ index 730e996..ea2078b 100644
                          title = stringResource(R.string.remove_android_widget), option = "", fontSize = titleFontSize,
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/WidgetFade.kt b/app/src/main/java/com/github/gezimos/inkos/ui/WidgetFade.kt
 new file mode 100644
-index 0000000..2d2a0c4
+index 0000000..0ec6b30
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/WidgetFade.kt
-@@ -0,0 +1,494 @@
+@@ -0,0 +1,560 @@
 +package com.github.gezimos.inkos.ui
 +
 +// inkOS-Patcher: widget-fade patch.
@@ -71,13 +78,17 @@ index 0000000..2d2a0c4
 +//     Area fades it again (taps on the lit widget itself go to the widget). Forgotten, it fades by
 +//     itself once it has gone unused for the "Stays Lit" time.
 +//   - Fades To: 0-90% in steps of 10, or a custom 0-100%.
++//   - Swipes On Widget (any fade mode, even Off): Widget (default) = a touch that starts on the
++//     widget belongs to it, so scrolling a list widget never pages Home or runs a swipe action;
++//     Home = stock (Home's gestures see every touch). GestureHelper asks [WidgetFade.ownsTouch].
 +//   - Touch Area: room left, right and below the widget that also counts as a tap. Never above
 +//     it, where the home apps are.
 +// Lit / faded state lives in [WidgetFade] for the whole app process, on the
 +// SystemClock.elapsedRealtime clock: it keeps running while another app is open, and returning
 +// Home (or a rebuilt Home) never lights the widget up by itself.
 +// Upstream files only get small hooks: HomeUI (wraps the widget call), SettingsFragment (one
-+// call that draws the rows under the Android widget settings).
++// call that draws the rows under the Android widget settings), GestureHelper (skips touches
++// that start on the widget).
 +
 +import android.content.SharedPreferences
 +import android.os.Handler
@@ -105,10 +116,14 @@ index 0000000..2d2a0c4
 +import androidx.compose.runtime.remember
 +import androidx.compose.runtime.setValue
 +import androidx.compose.ui.Modifier
++import androidx.compose.ui.geometry.Offset
++import androidx.compose.ui.geometry.Rect
 +import androidx.compose.ui.graphics.graphicsLayer
 +import androidx.compose.ui.input.pointer.PointerInputScope
 +import androidx.compose.ui.input.pointer.pointerInput
 +import androidx.compose.ui.layout.layout
++import androidx.compose.ui.layout.onGloballyPositioned
++import androidx.compose.ui.layout.positionInRoot
 +import androidx.compose.ui.platform.LocalContext
 +import androidx.compose.ui.platform.LocalDensity
 +import androidx.compose.ui.platform.LocalView
@@ -132,7 +147,13 @@ index 0000000..2d2a0c4
 +    const val KEY_LIT_SECONDS = "ANDROID_WIDGET_LIT_SECONDS"
 +    const val KEY_TOUCH_AREA = "ANDROID_WIDGET_TOUCH_AREA"
 +    const val KEY_FADE_STYLE = "ANDROID_WIDGET_FADE_STYLE"
-+    private val KEYS = setOf(KEY_MODE, KEY_FADED_OPACITY, KEY_LIT_SECONDS, KEY_TOUCH_AREA, KEY_FADE_STYLE)
++    const val KEY_SWIPES = "ANDROID_WIDGET_SWIPES"
++    private val KEYS = setOf(KEY_MODE, KEY_FADED_OPACITY, KEY_LIT_SECONDS, KEY_TOUCH_AREA, KEY_FADE_STYLE, KEY_SWIPES)
++
++    /** Swipes On Widget: who gets a touch that starts on the widget. */
++    const val SWIPES_WIDGET = 0
++    const val SWIPES_HOME = 1
++    const val SWIPES_COUNT = 2
 +
 +    const val MODE_OFF = 0
 +    const val MODE_TIMED = 1
@@ -197,6 +218,25 @@ index 0000000..2d2a0c4
 +    }
 +
 +    fun isFresh(at: Long): Boolean = SystemClock.elapsedRealtime() - at < FRESH_MS
++
++    // --- Swipes On Widget ---
++
++    /** The widget's box in root coordinates while it owns its touches, else null. */
++    @Volatile private var ownedRect: Rect? = null
++    /** Which [WidgetFadeBox] set [ownedRect], so another one (a preview) never clears it. */
++    @Volatile private var owner: Any? = null
++
++    internal fun setOwnedRect(by: Any, rect: Rect) { owner = by; ownedRect = rect }
++
++    internal fun clearOwnedRect(by: Any) {
++        if (owner === by) { owner = null; ownedRect = null }
++    }
++
++    /**
++     * Whether a touch starting at [position] (root coordinates, like GestureHelper's, the same way
++     * stock inkOS's own swipe exclusion compares them) belongs to the widget, not Home's gestures.
++     */
++    fun ownsTouch(position: Offset): Boolean = ownedRect?.contains(position) == true
 +}
 +
 +data class WidgetFadeSettings(
@@ -204,7 +244,8 @@ index 0000000..2d2a0c4
 +    val fadedOpacity: Int,
 +    val litSeconds: Int,
 +    val touchArea: Int,
-+    val fadeStyle: Int
++    val fadeStyle: Int,
++    val swipes: Int
 +) {
 +    companion object {
 +        fun read(sp: SharedPreferences) = WidgetFadeSettings(
@@ -215,7 +256,9 @@ index 0000000..2d2a0c4
 +            touchArea = sp.getInt(WidgetFade.KEY_TOUCH_AREA, WidgetFade.TOUCH_DEFAULT)
 +                .coerceIn(WidgetFade.TOUCH_MIN, WidgetFade.TOUCH_MAX),
 +            fadeStyle = sp.getInt(WidgetFade.KEY_FADE_STYLE, WidgetFade.FADE_SMOOTH)
-+                .coerceIn(0, WidgetFade.FADE_STYLE_COUNT - 1)
++                .coerceIn(0, WidgetFade.FADE_STYLE_COUNT - 1),
++            swipes = sp.getInt(WidgetFade.KEY_SWIPES, WidgetFade.SWIPES_WIDGET)
++                .coerceIn(0, WidgetFade.SWIPES_COUNT - 1)
 +        )
 +    }
 +}
@@ -311,9 +354,26 @@ index 0000000..2d2a0c4
 +        val widgetHPx = with(density) { widgetHeight.dp.roundToPx() }
 +        val touchPx = with(density) { touchAreaDp.dp.roundToPx() }
 +
++        // Swipes On Widget = Widget: publish the widget's box so Home's gestures skip touches
++        // that start there. Cleared when the widget leaves Home, goes into edit mode or the
++        // setting is Home.
++        val ownsTouches = active && settings.swipes == WidgetFade.SWIPES_WIDGET
++        val ownerToken = remember { Any() }
++        DisposableEffect(ownsTouches) {
++            if (!ownsTouches) WidgetFade.clearOwnedRect(ownerToken)
++            onDispose { WidgetFade.clearOwnedRect(ownerToken) }
++        }
++
 +        Box(
 +            modifier = Modifier
 +                .fillMaxWidth()
++                .onGloballyPositioned { coords ->
++                    if (ownsTouches) {
++                        val origin = coords.positionInRoot()
++                        val left = origin.x + startPx
++                        WidgetFade.setOwnedRect(ownerToken, Rect(left, origin.y, left + widgetWPx, origin.y + widgetHPx))
++                    }
++                }
 +                // Using the lit widget keeps it lit (Timed) or restarts the fade-by-itself time
 +                // (Toggle). Watched from here, the parent of the widget and the Touch Area, and
 +                // counted only inside the widget's own box; nothing is consumed.
@@ -463,6 +523,19 @@ index 0000000..2d2a0c4
 +        stringResource(R.string.widget_fade_style_instant)
 +    )
 +
++    val swipesLabels = listOf(
++        stringResource(R.string.widget_swipes_widget),
++        stringResource(R.string.widget_swipes_home)
++    )
++    Indented(1) {
++        SettingsComposable.SettingsSelect(
++            title = stringResource(R.string.widget_swipes_title),
++            option = swipesLabels.getOrElse(settings.swipes) { swipesLabels[0] },
++            description = stringResource(R.string.desc_widget_swipes),
++            enabled = enabled, fontSize = titleFontSize,
++            onClick = { put(WidgetFade.KEY_SWIPES, (settings.swipes + 1) % WidgetFade.SWIPES_COUNT) }
++        )
++    }
 +    Indented(1) {
 +        SettingsComposable.SettingsSelect(
 +            title = stringResource(R.string.widget_fade_mode_title),
@@ -554,6 +627,24 @@ index 0000000..2d2a0c4
 +        )
 +    }
 +}
+diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/compose/GestureHelper.kt b/app/src/main/java/com/github/gezimos/inkos/ui/compose/GestureHelper.kt
+index e6aa3ef..c8c4338 100644
+--- a/app/src/main/java/com/github/gezimos/inkos/ui/compose/GestureHelper.kt
++++ b/app/src/main/java/com/github/gezimos/inkos/ui/compose/GestureHelper.kt
+@@ -530,6 +530,13 @@ fun Modifier.gestureHelper(
+     return this.pointerInput(Unit) {
+         awaitEachGesture {
+             val down = awaitFirstDown(requireUnconsumed = false)
++            // inkOS-Patcher: widget-fade. A touch that starts on the Android widget belongs to the
++            // widget (scrolling it must not page Home or run swipe actions).
++            if (com.github.gezimos.inkos.ui.WidgetFade.ownsTouch(down.position)) {
++                try { currentOnAnyTouch.value?.invoke() } catch (_: Exception) {}
++                do { val e = awaitPointerEvent() } while (e.changes.any { it.pressed })
++                return@awaitEachGesture
++            }
+             var motionEvent = MotionEvent.obtain(
+                 down.uptimeMillis,
+                 down.uptimeMillis,
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/compose/HomeUI.kt b/app/src/main/java/com/github/gezimos/inkos/ui/compose/HomeUI.kt
 index c82a0ba..00307c6 100644
 --- a/app/src/main/java/com/github/gezimos/inkos/ui/compose/HomeUI.kt
@@ -582,14 +673,19 @@ index c82a0ba..00307c6 100644
                      Spacer(modifier = Modifier.height(12.dp.scaled(screenScale)))
 diff --git a/app/src/main/res/values/strings_widget_fade.xml b/app/src/main/res/values/strings_widget_fade.xml
 new file mode 100644
-index 0000000..6ece099
+index 0000000..a48b6f8
 --- /dev/null
 +++ b/app/src/main/res/values/strings_widget_fade.xml
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,40 @@
 +<?xml version="1.0" encoding="utf-8"?>
 +<!-- inkOS-Patcher: widget-fade patch. Kept out of strings.xml so upstream edits never conflict.
 +     The trailing star marks settings added by inkOS-Patcher. Dialog titles keep the full name. -->
 +<resources>
++    <string name="widget_swipes_title">Swipes On Widget ✦</string>
++    <string name="desc_widget_swipes">Widget: scrolling it never changes Home pages. Home: stock</string>
++    <string name="widget_swipes_widget">Widget</string>
++    <string name="widget_swipes_home">Home</string>
++
 +    <string name="widget_fade_mode_title">Fade When Idle ✦</string>
 +    <string name="desc_widget_fade_mode">Faded until you touch it or the area around it. Toggle: tap the area to fade it</string>
 +    <string name="widget_fade_mode_off">Off</string>
