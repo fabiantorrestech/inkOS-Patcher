@@ -67,7 +67,7 @@ Builds [inkOS](https://github.com/gezimos/inkOS) releases with seven extra patch
   | Auto-hide ✦ | **Off**, 1s, 2s, 5s, 10s. That long after the dots last showed, they fade out. |
   | &nbsp;&nbsp;Fades To ✦ | **Nothing** (0%) or 10–90%: how visible the dots stay after auto-hide |
   | &nbsp;&nbsp;Fade ✦ | **Smooth** (fades) or Instant (switches on/off at once) |
-  | &nbsp;&nbsp;Show On ✦ | **Page change**, Tap, or Page or tap: what brings the dots back. Tap = touch the dots (or their Touch Area); holding keeps them lit until you let go. A swipe that starts there still changes page. |
+  | &nbsp;&nbsp;Show On ✦ | **Page change**, Tap, Page or tap, or Tap toggle: what brings the dots back. Tap = touch the dots (or their Touch Area) to light them for the Auto-hide time; holding keeps them lit until you let go. **Tap toggle** = tap once to fade them in, tap again to fade them out (no timer). A swipe that starts there still changes page and doesn't toggle. |
   | &nbsp;&nbsp;&nbsp;&nbsp;Touch Area ✦ | Dots only, or +8 to +48 dp (**+16 dp**): extra room above and below the dots and out to the screen edge that also counts as a tap. It never grows toward the apps. |
   | Opacity ✦ | 10–**100%** for the whole indicator |
   | Style ✦ | **Classic** (stock), Pill (small dimmed dots, the current page as a long pill, on a light backing) |

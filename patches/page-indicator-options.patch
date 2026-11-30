@@ -1,4 +1,4 @@
-From 54812679c3fedb1191e288e979df3056d69f85ee Mon Sep 17 00:00:00 2001
+From 2f627bf3d86ca823b46938cedb0c86a982c86e37 Mon Sep 17 00:00:00 2001
 From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
 Date: Mon, 16 Nov 2026 17:55:45 -0600
 Subject: [PATCH] Home: page indicator side, auto-hide fade, show on tap,
@@ -16,8 +16,9 @@ and marked ✦ (patcher setting):
   fades out (600 ms).
 - Fades To: what auto-hide fades to: Nothing (0%) or 10-90%.
 - Fade: Smooth or Instant (pops on/off in one frame, for e-ink).
-- Show On: what brings it back (fade in 250 ms): Page change, Tap, or
-  Page or tap. Returning Home never does: the hold time runs on the
+- Show On: what brings it back (fade in 250 ms): Page change, Tap,
+  Page or tap, or Tap toggle (a tap fades it in, the next tap fades it
+  out, no timer; a swipe starting there pages and does not toggle). Returning Home never does: the hold time runs on the
   clock for the whole app process, so coming back from an app, the
   drawer or Settings shows it lit only if its time has not run out.
   Home rebuilds and "reset to first page" on return no longer light it.
@@ -38,11 +39,11 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  .../com/github/gezimos/inkos/MainViewModel.kt |   2 +
  .../com/github/gezimos/inkos/data/Prefs.kt    |  29 ++
- .../gezimos/inkos/ui/PageIndicatorOptions.kt  | 407 ++++++++++++++++++
+ .../gezimos/inkos/ui/PageIndicatorOptions.kt  | 440 ++++++++++++++++++
  .../gezimos/inkos/ui/SettingsFragment.kt      | 104 +++++
  .../github/gezimos/inkos/ui/compose/HomeUI.kt |  12 +-
- .../res/values/strings_page_indicator.xml     |  47 ++
- 6 files changed, 597 insertions(+), 4 deletions(-)
+ .../res/values/strings_page_indicator.xml     |  48 ++
+ 6 files changed, 631 insertions(+), 4 deletions(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/PageIndicatorOptions.kt
  create mode 100644 app/src/main/res/values/strings_page_indicator.xml
 
@@ -108,10 +109,10 @@ index 8a46eb3..7ce46e1 100644
          get() = prefs.getBoolean(HOME_PAGE_RESET, true)
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/PageIndicatorOptions.kt b/app/src/main/java/com/github/gezimos/inkos/ui/PageIndicatorOptions.kt
 new file mode 100644
-index 0000000..067616e
+index 0000000..f424934
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/PageIndicatorOptions.kt
-@@ -0,0 +1,407 @@
+@@ -0,0 +1,440 @@
 +package com.github.gezimos.inkos.ui
 +
 +// inkOS-Patcher: page-indicator-options patch.
@@ -122,7 +123,8 @@ index 0000000..067616e
 +//   - Fades To: how far auto-hide fades it: 0% = gone, or a faint 10-90%.
 +//   - Fade: Smooth (animated; also follows the system animation scale) or Instant (pops on and
 +//     off in one frame, so e-ink screens don't flicker through grey in-between frames).
-+//   - Show On: what brings it back after auto-hide: a page change, a tap on it, or either.
++//   - Show On: what brings it back after auto-hide: a page change, a tap on it, or either; or
++//     Tap toggle: a tap fades it in and it stays until the next tap fades it out (no timer).
 +//     Returning Home (from an app, the drawer or Settings) never brings it back by itself: the
 +//     hold time runs on the clock ([PageIndicatorReveal]), so it is still lit if you come back
 +//     before it ran out and faded if you come back after.
@@ -218,7 +220,9 @@ index 0000000..067616e
 +    const val SHOW_ON_PAGE = 0
 +    const val SHOW_ON_TAP = 1
 +    const val SHOW_ON_BOTH = 2
-+    const val SHOW_ON_COUNT = 3
++    /** A tap fades it in, the next tap fades it out; the auto-hide time is not used. */
++    const val SHOW_ON_TOGGLE = 3
++    const val SHOW_ON_COUNT = 4
 +
 +    /** Extra touch room around the counter for Show On = tap, in dp (before screen scaling). */
 +    const val TOUCH_AREA_MIN = 0
@@ -253,6 +257,17 @@ index 0000000..067616e
 +    private val pageAt = mutableLongStateOf(NEVER)
 +    private val tapAt = mutableLongStateOf(NEVER)
 +    private val held = mutableStateOf(false)
++    private val toggledOn = mutableStateOf(false)
++    private val toggledAt = mutableLongStateOf(NEVER)
++
++    /** Show On = Tap toggle: whether a tap left the counter on. */
++    val isToggledOn: Boolean get() = toggledOn.value
++    val lastToggleAt: Long get() = toggledAt.longValue
++
++    fun toggle() {
++        toggledOn.value = !toggledOn.value
++        toggledAt.longValue = SystemClock.elapsedRealtime()
++    }
 +
 +    /** A finger is on the counter's touch area: it stays lit until the finger lifts. */
 +    var isHeld: Boolean
@@ -343,16 +358,23 @@ index 0000000..067616e
 +    val fadedAlpha = minOf(settings.fadedOpacity, settings.opacity) / 100f
 +    val autoHides = settings.autoHideSeconds > 0 && !showEditMode
 +    val holdMs = settings.autoHideSeconds * 1000L
-+    val revealAt = PageIndicatorReveal.lastRevealAt(settings.showOn)
++    val toggleMode = settings.showOn == PageIndicatorOptions.SHOW_ON_TOGGLE
++    val revealAt = if (toggleMode) PageIndicatorReveal.lastToggleAt else PageIndicatorReveal.lastRevealAt(settings.showOn)
++    val toggledOn = PageIndicatorReveal.isToggledOn
 +    val instant = settings.fadeStyle == PageIndicatorOptions.FADE_INSTANT
 +
 +    val isHeld = PageIndicatorReveal.isHeld
-+    fun remainingMs(): Long =
-+        if (autoHides && !isHeld) revealAt + holdMs - SystemClock.elapsedRealtime() else Long.MAX_VALUE
++    fun remainingMs(): Long = when {
++        !autoHides -> Long.MAX_VALUE
++        // Tap toggle: on until the next tap, no timer.
++        toggleMode -> if (toggledOn) Long.MAX_VALUE else -1L
++        isHeld -> Long.MAX_VALUE
++        else -> revealAt + holdMs - SystemClock.elapsedRealtime()
++    }
 +
 +    // Starts where the hold time says: a new or rebuilt Home does not fade in by itself.
 +    val alpha = remember { Animatable(if (remainingMs() > 0) shownAlpha else fadedAlpha) }
-+    LaunchedEffect(revealAt, isHeld, settings, showEditMode, focusGainCount) {
++    LaunchedEffect(revealAt, isHeld, toggledOn, settings, showEditMode, focusGainCount) {
 +        val remaining = remainingMs()
 +        val target = if (remaining > 0) shownAlpha else fadedAlpha
 +        // Only a reveal happening right now fades in; returning Home, a rebuilt Home or a
@@ -413,7 +435,7 @@ index 0000000..067616e
 +
 +    Box(
 +        modifier = placement
-+            .then(if (tapReveals) Modifier.pointerInput(Unit) { revealOnTouch() } else Modifier)
++            .then(if (tapReveals) Modifier.pointerInput(toggleMode) { if (toggleMode) toggleOnTap() else revealOnTouch() } else Modifier)
 +            .padding(start = towardEdgeStart, end = towardEdgeEnd, top = touchArea, bottom = touchArea)
 +            // Read while drawing, so the fade redraws the layer without recomposing the dots.
 +            .graphicsLayer { this.alpha = alpha.value },
@@ -458,6 +480,18 @@ index 0000000..067616e
 +            PageIndicatorReveal.tapped()
 +            PageIndicatorReveal.isHeld = false
 +        }
++    }
++}
++
++/**
++ * Show On = Tap toggle: a tap (finger down and up without swiping away) on the counter or its
++ * Touch Area flips it on or off. Nothing is consumed, so a swipe that starts here still pages
++ * and does not toggle.
++ */
++private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.toggleOnTap() {
++    awaitEachGesture {
++        awaitFirstDown(requireUnconsumed = false)
++        if (waitForUpOrCancellation() != null) PageIndicatorReveal.toggle()
 +    }
 +}
 +
@@ -520,7 +554,7 @@ index 0000000..067616e
 +    }
 +}
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt b/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt
-index 730e996..942c7e3 100644
+index 730e996..b503b56 100644
 --- a/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt
 @@ -963,6 +963,110 @@ class SettingsFragment : Fragment() {
@@ -580,7 +614,7 @@ index 730e996..942c7e3 100644
 +                    })
 +            }
 +            var pageIndicatorShowOn by remember { mutableStateOf(prefs.pageIndicatorShowOn) }
-+            val pageIndicatorShowOnLabels = listOf(stringResource(R.string.page_indicator_show_on_page), stringResource(R.string.page_indicator_show_on_tap), stringResource(R.string.page_indicator_show_on_both))
++            val pageIndicatorShowOnLabels = listOf(stringResource(R.string.page_indicator_show_on_page), stringResource(R.string.page_indicator_show_on_tap), stringResource(R.string.page_indicator_show_on_both), stringResource(R.string.page_indicator_show_on_toggle))
 +            PatcherSubSetting(2) {
 +                SettingsSelect(title = stringResource(R.string.page_indicator_show_on_title),
 +                    option = pageIndicatorShowOnLabels.getOrElse(pageIndicatorShowOn) { pageIndicatorShowOnLabels[0] },
@@ -673,10 +707,10 @@ index c82a0ba..89cb1e5 100644
          }
 diff --git a/app/src/main/res/values/strings_page_indicator.xml b/app/src/main/res/values/strings_page_indicator.xml
 new file mode 100644
-index 0000000..ca9915f
+index 0000000..261b36a
 --- /dev/null
 +++ b/app/src/main/res/values/strings_page_indicator.xml
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,48 @@
 +<?xml version="1.0" encoding="utf-8"?>
 +<!-- inkOS-Patcher: page-indicator-options patch. Kept out of strings.xml so upstream edits never conflict.
 +     Row titles are short because the rows sit indented under "Enable Page Indicator"; the trailing
@@ -704,10 +738,11 @@ index 0000000..ca9915f
 +    <string name="page_indicator_fade_instant">Instant</string>
 +
 +    <string name="page_indicator_show_on_title">Show On ✦</string>
-+    <string name="desc_page_indicator_show_on">What brings it back. Returning Home never does</string>
++    <string name="desc_page_indicator_show_on">What brings it back. Tap toggle: tap on, tap off</string>
 +    <string name="page_indicator_show_on_page">Page change</string>
 +    <string name="page_indicator_show_on_tap">Tap</string>
 +    <string name="page_indicator_show_on_both">Page or tap</string>
++    <string name="page_indicator_show_on_toggle">Tap toggle</string>
 +
 +    <string name="page_indicator_touch_area_title">Touch Area ✦</string>
 +    <string name="page_indicator_touch_area_dialog_title">Page Indicator Touch Area</string>
