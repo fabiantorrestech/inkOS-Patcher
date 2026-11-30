@@ -1,0 +1,1209 @@
+From 1f55fe46e72a4e43acaa04832dc5ccede8e5017d Mon Sep 17 00:00:00 2001
+From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 19:10:10 +0000
+Subject: [PATCH] Tools: a short list of set-aside apps on a gesture or the
+ quick menu (inkOS-Patcher)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Adds "Tools": one list of apps you want within reach (calculator,
+calendar, clock, ...) without a Home slot and without the app drawer.
+
+- New gesture action "Tools" (Constants.Action.OpenTools), offered in
+  every gesture picker (swipes, double tap, clock/date tap, the bottom
+  shortcuts) next to the other inkOS actions.
+- "Tools ✦" as the first item of the quick menu (pinch on Home).
+- Both open the same card at the bottom of Home: the tools as plain
+  labels in Home's font, size, caps and alignment (no icons), in your
+  order; a tap launches one. No search, no way to the other apps and no
+  way to change the list. Works while the App Drawer is Off, and for
+  hidden apps.
+- The card is a plain view over Home, not inkOS's animated bottom sheet:
+  it appears and goes in one frame however it is closed (a tool, a tap
+  outside, Back, leaving Home).
+- The list has pages, not scrolling: a swipe jumps a whole page with no
+  animation and the sheet keeps its height (e-ink friendly). Small dim
+  page dots at the side, away from the labels like Home's indicator,
+  show the page; tapping them goes to the next one. Taps have no ripple.
+- "Arrange ✦" sets the order and the pages with the same editor as
+  Home's Arrange pages (page-layout patch): a full-screen list with a
+  draggable divider per page (arrows and ✕ too), "+ Add page", "Even
+  split", Cancel / Save. Here the tools move as well, dragged by their
+  grab handle or with their arrows.
+- Every page has its own order, shown on its divider (the Page 1 line
+  for the first page); a tap goes on to the next: A-Z (the default),
+  Custom, or Random (a new order each time the card opens, only among
+  the tools between that page's dividers). Moving a tool out of A-Z
+  order turns its page to Custom by itself; moving a divider keeps A-Z
+  pages sorted. Without dividers the pages fill by themselves; a page with
+  more tools than fit the sheet is split; two dividers together make an
+  empty page, as on Home. New tools go to the end. The editor code is a
+  copy, so the two patches stay independent.
+- Set up in Settings > App Drawer: "Tools ✦" (opens the card), with
+  "Edit List ✦" (pick the apps: real launcher apps of any Android user;
+  not shortcuts or inkOS's own screens) and "Arrange ✦" indented under
+  it. Both sub-rows go through PatcherLock.guard, so while the drawer is
+  locked the tools cannot be changed without the unlock.
+- Stored as TOOLS_LIST in the main prefs: one line per item in display
+  order, a tool as "package|activity|user serial", a page break as
+  "#page", "#page custom" or "#page shuffle" by its page's order; a
+  first line "#first custom" / "#first shuffle" gives the first page's. Stock inkOS falls back to a
+  gesture's default for the unknown action name, so backups stay safe.
+
+Sits on the app-drawer-toggle patch (for the lock). Logic lives in
+ui/tools/ToolsList.kt; upstream files get one-line hooks: Constants
+(the action and its label), GestureHelper (runs it), HomeUI (quick menu
+item), SettingsFragment (the row).
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ .../github/gezimos/inkos/data/Constants.kt    |    8 +-
+ .../gezimos/inkos/ui/SettingsFragment.kt      |    1 +
+ .../gezimos/inkos/ui/compose/GestureHelper.kt |    1 +
+ .../github/gezimos/inkos/ui/compose/HomeUI.kt |    1 +
+ .../gezimos/inkos/ui/tools/ToolsList.kt       | 1022 +++++++++++++++++
+ .../main/res/values/strings_tools_list.xml    |   28 +
+ 6 files changed, 1059 insertions(+), 2 deletions(-)
+ create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
+ create mode 100644 app/src/main/res/values/strings_tools_list.xml
+
+diff --git a/app/src/main/java/com/github/gezimos/inkos/data/Constants.kt b/app/src/main/java/com/github/gezimos/inkos/data/Constants.kt
+index d56c93a..71baf69 100644
+--- a/app/src/main/java/com/github/gezimos/inkos/data/Constants.kt
++++ b/app/src/main/java/com/github/gezimos/inkos/data/Constants.kt
+@@ -275,13 +275,15 @@ object Constants {
+     OpenSettings,
+     Search,
+     TogglePrivateSpace,
+-    ToggleWorkProfile;
++    ToggleWorkProfile,
++    OpenTools; // inkOS-Patcher: tools-list
+ 
+         companion object {
+             /** inkOS-related actions for gesture picker Tab 2 */
+             val INKOS_ACTIONS = listOf(
+                 OpenAppDrawer, OpenLettersScreen, OpenRecentsScreen,
+-                OpenSimpleTray, OpenHub, OpenSettings, Search, EinkRefresh, Brightness
++                OpenSimpleTray, OpenHub, OpenSettings, Search, EinkRefresh, Brightness,
++                OpenTools // inkOS-Patcher: tools-list
+             )
+             /** System actions for gesture picker Tab 3 */
+             val SYSTEM_ACTIONS = listOf(
+@@ -310,6 +312,7 @@ object Constants {
+                 OpenPowerDialog -> context.getString(R.string.power_dialog)
+                 Brightness -> "Brightness" // Temporary string, add to strings.xml later
+                 Search -> "Search"
++                OpenTools -> context.getString(R.string.tools_action) // inkOS-Patcher: tools-list
+                 Disabled -> context.getString(R.string.disabled)
+             }
+         }
+@@ -335,6 +338,7 @@ object Constants {
+                 OpenPowerDialog -> stringResource(R.string.power_dialog)
+                 Brightness -> "Brightness" // Temporary string, add to strings.xml later
+                 Search -> "Search"
++                OpenTools -> stringResource(R.string.tools_action) // inkOS-Patcher: tools-list
+                 Disabled -> stringResource(R.string.disabled)
+             }
+         }
+diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt b/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt
+index ef82574..ef51bb6 100644
+--- a/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt
++++ b/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt
+@@ -1328,6 +1328,7 @@ class SettingsFragment : Fragment() {
+ 
+         Column {
+             com.github.gezimos.inkos.ui.lock.AppDrawerToggleRows(dialogBuilder, titleFontSize) // inkOS-Patcher: app-drawer-toggle
++            com.github.gezimos.inkos.ui.tools.ToolsList.SettingsRow(dialogBuilder, titleFontSize) // inkOS-Patcher: tools-list
+             SettingsSelect(
+                 title = stringResource(R.string.app_drawer),
+                 option = if (drawerState.appList.isEmpty()) "None" else "${drawerState.appList.size} apps",
+diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/compose/GestureHelper.kt b/app/src/main/java/com/github/gezimos/inkos/ui/compose/GestureHelper.kt
+index 6e3f17a..6bc1abd 100644
+--- a/app/src/main/java/com/github/gezimos/inkos/ui/compose/GestureHelper.kt
++++ b/app/src/main/java/com/github/gezimos/inkos/ui/compose/GestureHelper.kt
+@@ -157,6 +157,7 @@ object GestureHelper {
+                     }
+                 } catch (_: Exception) {}
+             }
++            Action.OpenTools -> com.github.gezimos.inkos.ui.tools.ToolsList.open(fragment?.activity) // inkOS-Patcher: tools-list
+             Action.Search -> {
+                 val bundle = bundleOf(
+                     "flag" to Constants.AppDrawerFlag.LaunchApp.toString(),
+diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/compose/HomeUI.kt b/app/src/main/java/com/github/gezimos/inkos/ui/compose/HomeUI.kt
+index c82a0ba..0c15472 100644
+--- a/app/src/main/java/com/github/gezimos/inkos/ui/compose/HomeUI.kt
++++ b/app/src/main/java/com/github/gezimos/inkos/ui/compose/HomeUI.kt
+@@ -4627,6 +4627,7 @@ fun QuickMenuSheet(
+     SheetTitle(stringResource(R.string.quick_menu))
+ 
+     Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
++        com.github.gezimos.inkos.ui.tools.ToolsList.QuickMenuItem(onDismiss) // inkOS-Patcher: tools-list
+         // inkOS Settings
+         SettingsComposable.SettingsHomeItem(
+             title = stringResource(R.string.inkos_settings),
+diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
+new file mode 100644
+index 0000000..fd764f7
+--- /dev/null
++++ b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
+@@ -0,0 +1,1022 @@
++package com.github.gezimos.inkos.ui.tools
++
++// inkOS-Patcher: tools-list patch.
++// "Tools": one short list of set-aside apps (calculator, calendar, clock, ...) that is always
++// within reach without taking a Home slot and without opening the app drawer:
++//   - the "Tools" action, assignable to any gesture (Constants.Action.OpenTools), and
++//   - "Tools ✦" in the quick menu (pinch on Home)
++// both open the same card at the bottom of Home. It shows the tools as plain labels in Home's
++// own font, size, caps and alignment (no icons), in the order you gave them. Tapping one
++// launches it. It works while the App Drawer is Off, and it has no search, no way to the other
++// apps and no way to change the list. The card is a plain view, not inkOS's animated bottom
++// sheet, so it appears and goes in one frame (e-ink).
++// The list has pages, not scrolling ([PagedList]): a swipe jumps a whole page at once with no
++// animation, which suits e-ink; small dim dots at the side show the page (tap them for the
++// next one). "Arrange" sets the order and the pages with the
++// same editor as Home's Arrange pages: draggable page dividers (arrows and ✕ too), "+ Add page"
++// and "Even split"; here the tools can be dragged as well. Each page has its own order
++// ([PageOrder]): A-Z (the default), Custom (set by itself once a tool is moved out of A-Z
++// order) or Random (a new order every time the card opens). Without dividers the pages fill up
++// by themselves; a page with more tools than fit is split; two dividers together make an empty
++// page, as on Home.
++// The list is set up in Settings > App Drawer, under "Tools ✦": "Edit List ✦" picks the apps
++// and "Arrange ✦" opens the editor. Both go through PatcherLock.guard, so while the drawer is
++// locked they need the unlock (otherwise Tools would be a way around the lock).
++// Stored in the main prefs as [KEY]: one line per item in display order, a tool as
++// "package|activity|user serial" and a page break as "#page", "#page custom" or "#page shuffle"
++// by its page's order; a first line "#first custom" / "#first shuffle" gives the first page's. Backups (settings-backup) and
++// launcher profiles carry it.
++// Upstream files only get small hooks: Constants (the action), GestureHelper (runs it), HomeUI
++// (quick menu item), SettingsFragment (the row).
++
++import android.app.Activity
++import android.content.Context
++import android.os.UserHandle
++import android.os.UserManager
++import android.view.ViewGroup
++import androidx.activity.ComponentActivity
++import androidx.activity.compose.BackHandler
++import androidx.compose.foundation.background
++import androidx.compose.foundation.border
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.gestures.detectVerticalDragGestures
++import androidx.compose.foundation.interaction.MutableInteractionSource
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxHeight
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.navigationBarsPadding
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.shape.CircleShape
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.rounded.Close
++import androidx.compose.material.icons.rounded.Construction
++import androidx.compose.material.icons.rounded.DragHandle
++import androidx.compose.material.icons.rounded.KeyboardArrowDown
++import androidx.compose.material.icons.rounded.KeyboardArrowUp
++import androidx.compose.material3.Icon
++import androidx.compose.material3.Text
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.LaunchedEffect
++import androidx.compose.runtime.collectAsState
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.key
++import androidx.compose.runtime.mutableFloatStateOf
++import androidx.compose.runtime.mutableIntStateOf
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.rememberUpdatedState
++import androidx.compose.runtime.setValue
++import androidx.compose.runtime.toMutableStateList
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.graphicsLayer
++import androidx.compose.ui.graphics.vector.ImageVector
++import androidx.compose.ui.input.pointer.pointerInput
++import androidx.compose.ui.platform.ComposeView
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.platform.LocalDensity
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.text.font.FontFamily
++import androidx.compose.ui.text.style.TextAlign
++import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.unit.Dp
++import androidx.compose.ui.unit.TextUnit
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++import androidx.compose.ui.window.Dialog
++import androidx.compose.ui.window.DialogProperties
++import androidx.compose.ui.zIndex
++import androidx.core.content.edit
++import androidx.lifecycle.Lifecycle
++import androidx.lifecycle.LifecycleEventObserver
++import androidx.lifecycle.LifecycleOwner
++import androidx.lifecycle.ViewModelProvider
++import com.github.gezimos.inkos.MainViewModel
++import com.github.gezimos.inkos.R
++import com.github.gezimos.inkos.data.AppListItem
++import com.github.gezimos.inkos.data.Constants
++import com.github.gezimos.inkos.data.Prefs
++import com.github.gezimos.inkos.helper.utils.VibrationHelper
++import com.github.gezimos.inkos.style.SettingsTheme
++import com.github.gezimos.inkos.style.Theme
++import com.github.gezimos.inkos.style.rememberScreenScale
++import com.github.gezimos.inkos.style.scaled
++import com.github.gezimos.inkos.ui.compose.SettingsComposable
++import com.github.gezimos.inkos.ui.dialogs.ComposeDialogManager
++import com.github.gezimos.inkos.ui.dialogs.MultiChoiceSheet
++import com.github.gezimos.inkos.ui.dialogs.SheetTitle
++import com.github.gezimos.inkos.ui.lock.PatcherLock
++import java.text.Collator
++import kotlin.math.abs
++import kotlin.math.roundToInt
++import kotlin.random.Random
++
++object ToolsList {
++    const val KEY = "TOOLS_LIST"
++
++    /** The tools area of the sheet is at most this tall; a longer list gets pages. */
++    private val LIST_MAX_HEIGHT = 360.dp
++    private const val MAX_DOTS = 10
++
++    /** A line of the stored list: a tool, or a page break between tools. */
++    sealed interface Item
++
++    /** How one page orders its tools. */
++    enum class PageOrder(val token: String) {
++        /** A-Z by label, whatever the stored order: the default. */
++        ALPHA(""),
++        /** The stored order. Set by itself once a tool is moved out of A-Z order. */
++        CUSTOM("custom"),
++        /** A new random order every time the card opens. */
++        RANDOM("shuffle");
++
++        fun next(): PageOrder = entries[(ordinal + 1) % entries.size]
++
++        companion object {
++            fun ofToken(token: String): PageOrder? = entries.firstOrNull { it.token == token }
++        }
++    }
++
++    /** Starts a new page in the Tools card; [order] is that page's. */
++    data class PageBreak(val order: PageOrder = PageOrder.ALPHA) : Item {
++        fun encode() = line(LINE, order)
++
++        companion object {
++            const val LINE = "#page"
++            /** Starts the first line of the list when the first page (it has no page break) is not A-Z. */
++            const val FIRST = "#first"
++
++            fun line(prefix: String, order: PageOrder) = if (order.token.isEmpty()) prefix else "$prefix ${order.token}"
++
++            /** The order on a "[prefix]" or "[prefix] token" line, null when [line] is something else. */
++            fun orderOn(prefix: String, line: String): PageOrder? = when {
++                line == prefix -> PageOrder.ALPHA
++                line.startsWith("$prefix ") -> PageOrder.ofToken(line.removePrefix("$prefix ").trim())
++                else -> null
++            }
++        }
++    }
++
++    /** One tool: an app's launcher activity for one Android user (owner, work profile, ...). */
++    data class Entry(val packageName: String, val activityClass: String, val userSerial: Long) : Item {
++        fun encode() = "$packageName|$activityClass|$userSerial"
++
++        companion object {
++            fun decode(line: String): Entry? {
++                val parts = line.split('|')
++                if (parts.size != 3 || parts[0].isEmpty()) return null
++                return Entry(parts[0], parts[1], parts[2].toLongOrNull() ?: return null)
++            }
++        }
++    }
++
++    /** The stored list: [items] in display order, and the first page's order. */
++    class Stored(val firstOrder: PageOrder, val items: List<Item>)
++
++    /** Tools and page breaks in display order. A tool listed twice counts once. */
++    fun readStored(context: Context): Stored {
++        val seen = HashSet<Entry>()
++        var firstOrder = PageOrder.ALPHA
++        val items = (Prefs(context).sharedPrefs.getString(KEY, "") ?: "").lines().mapNotNull { raw ->
++            val line = raw.trim()
++            val first = PageBreak.orderOn(PageBreak.FIRST, line)
++            if (first != null) { firstOrder = first; null }
++            else PageBreak.orderOn(PageBreak.LINE, line)?.let { PageBreak(it) } ?: Entry.decode(line)?.takeIf { seen.add(it) }
++        }
++        return Stored(firstOrder, items)
++    }
++
++    /** The tools in display order. */
++    fun read(context: Context): List<Entry> = readStored(context).items.filterIsInstance<Entry>()
++
++    private fun writeStored(context: Context, stored: Stored) =
++        Prefs(context).sharedPrefs.edit {
++            val lines = ArrayList<String>()
++            if (stored.firstOrder != PageOrder.ALPHA) lines.add(PageBreak.line(PageBreak.FIRST, stored.firstOrder))
++            stored.items.mapTo(lines) { if (it is Entry) it.encode() else (it as PageBreak).encode() }
++            putString(KEY, lines.joinToString("\n"))
++        }
++
++    private fun collator(): Collator = Collator.getInstance().apply { strength = Collator.PRIMARY }
++
++    /**
++     * The pages of the Tools card: the list cut at every page break, tools resolved with [app]
++     * (an uninstalled tool is left out), each page in its own order: A-Z by [label], the stored
++     * order, or random from [seed] (one seed per opening, so the order holds while the card is
++     * open). Only the tools between a page's own dividers are ordered; none leaves its page.
++     * Two page breaks together make an empty page, as on Home. A page with more than
++     * [maxPerPage] tools is split so it always fits the card.
++     */
++    private fun <T> pagesOf(
++        stored: Stored, maxPerPage: Int, seed: Long, label: (T) -> String, app: (Entry) -> T?
++    ): List<List<T>> {
++        val pages = ArrayList<List<T>>()
++        val collator = collator()
++        var current = ArrayList<T>()
++        var order = stored.firstOrder
++        fun close() {
++            val tools = when (order) {
++                PageOrder.ALPHA -> current.sortedWith(compareBy(collator) { label(it) })
++                PageOrder.CUSTOM -> current
++                PageOrder.RANDOM -> current.shuffled(Random(seed + pages.size))
++            }
++            if (tools.isEmpty()) pages.add(emptyList()) else pages.addAll(tools.chunked(maxPerPage))
++        }
++        for (item in stored.items) {
++            if (item is Entry) app(item)?.let { current.add(it) }
++            else {
++                close()
++                current = ArrayList()
++                order = (item as PageBreak).order
++            }
++        }
++        close()
++        return pages
++    }
++
++    private fun serialOf(context: Context, user: UserHandle): Long =
++        try { (context.getSystemService(Context.USER_SERVICE) as UserManager).getSerialNumberForUser(user) } catch (_: Exception) { 0L }
++
++    private fun entryOf(context: Context, app: AppListItem) =
++        Entry(app.activityPackage, app.activityClass, serialOf(context, app.user))
++
++    /** Apps a tool can be: real launcher apps, not shortcuts or inkOS's own screens. A-Z. */
++    private fun candidates(context: Context, apps: List<AppListItem>): List<AppListItem> {
++        val collator = collator()
++        return apps.filter {
++            it.activityPackage.isNotBlank() && it.shortcutId.isNullOrEmpty() &&
++                !it.activityPackage.startsWith("com.inkos.") && it.activityPackage != context.packageName
++        }.sortedWith(compareBy(collator) { it.label })
++    }
++
++    private fun viewModel(activity: Activity): MainViewModel? =
++        (activity as? ComponentActivity)?.let { ViewModelProvider(it)[MainViewModel::class.java] }
++
++    // ---------------------------------------------------------------- the Tools card
++    // Not inkOS's bottom sheet: that one slides away when it is dismissed, which smears on e-ink.
++    // This card is a plain view over Home, so it appears and goes in a single frame, however it
++    // is closed (a tool, a tap outside, Back, leaving Home).
++
++    private var card: ComposeView? = null
++    private var cardWatcher: LifecycleEventObserver? = null
++
++    private fun closeCard() {
++        val view = card ?: return
++        card = null
++        (view.parent as? ViewGroup)?.removeView(view)
++        cardWatcher?.let { watcher -> (view.context as? LifecycleOwner)?.lifecycle?.removeObserver(watcher) }
++        cardWatcher = null
++    }
++
++    /** Opens the Tools card. Called by the Tools action and the quick menu item. */
++    fun open(activity: Activity?) {
++        activity ?: return
++        // After any sheet that is closing (the quick menu) has gone.
++        activity.window.decorView.post { showCard(activity) }
++    }
++
++    private fun showCard(activity: Activity) {
++        closeCard()
++        val vm = viewModel(activity) ?: return
++        val root = activity.window.decorView.findViewById<ViewGroup>(android.R.id.content) ?: return
++        val prefs = Prefs(activity)
++        val isDark = prefs.appTheme == Constants.Theme.Dark
++        val corner = when (prefs.textIslandsShape) { 0 -> 24.dp; 1 -> 12.dp; else -> 0.dp } // as inkOS's sheets
++        val view = ComposeView(activity)
++        view.setContent {
++            SettingsTheme(isDark) {
++                BackHandler { closeCard() }
++                val noRipple = remember { MutableInteractionSource() }
++                val shape = RoundedCornerShape(topStart = corner, topEnd = corner)
++                // The whole screen catches taps: outside the card closes it, and nothing reaches Home.
++                Box(
++                    modifier = Modifier.fillMaxSize().clickable(interactionSource = noRipple, indication = null) { closeCard() },
++                    contentAlignment = Alignment.BottomCenter
++                ) {
++                    Column(
++                        modifier = Modifier
++                            .fillMaxWidth()
++                            .background(Theme.colors.background, shape)
++                            .border(2.dp, Theme.colors.text, shape)
++                            // Taps on the card itself stay on the card.
++                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }
++                            .navigationBarsPadding()
++                            .padding(horizontal = 24.dp, vertical = 16.dp)
++                    ) {
++                        ToolsCardContent(activity, vm)
++                    }
++                }
++            }
++        }
++        root.addView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
++        card = view
++        // Leaving Home (Home key, another app) closes it, so it is never waiting there on return.
++        (activity as? LifecycleOwner)?.let { owner ->
++            val watcher = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) closeCard() }
++            owner.lifecycle.addObserver(watcher)
++            cardWatcher = watcher
++        }
++    }
++
++    @Composable
++    private fun ToolsCardContent(activity: Activity, vm: MainViewModel) {
++        val stored = remember { readStored(activity) }
++        // One seed per opening: a random page keeps its order while the card is open.
++        val seed = remember { System.nanoTime() }
++        val appsFlow = remember { vm.getAppList(includeHiddenApps = true, flag = null) }
++        val apps by appsFlow.collectAsState()
++        val look = rememberHomeLook()
++        val maxPerPage = (LIST_MAX_HEIGHT / look.rowHeight).toInt().coerceIn(3, 12)
++        val byEntry = remember(apps) { candidates(activity, apps).associateBy { entryOf(activity, it) } }
++        // In your order and pages; an uninstalled tool simply does not show.
++        val pages = remember(byEntry, maxPerPage) { pagesOf(stored, maxPerPage, seed, { it.label }) { byEntry[it] } }
++        var page by remember { mutableIntStateOf(0) }
++
++        SheetTitle(stringResource(R.string.tools_list_title))
++        if (stored.items.none { it is Entry }) Note(stringResource(R.string.tools_list_empty))
++        PagedList(
++            pages = pages, rowHeight = look.rowHeight, page = page, onPage = { page = it },
++            // The page dots sit on the side away from the labels, like Home's page indicator.
++            dotsAtStart = look.textAlign == TextAlign.End
++        ) { app ->
++            Text(
++                text = look.caps(app.label),
++                color = Theme.colors.text,
++                fontFamily = look.fontFamily, fontSize = look.fontSize,
++                textAlign = look.textAlign, maxLines = 1, overflow = TextOverflow.Ellipsis,
++                modifier = Modifier
++                    .fillMaxWidth()
++                    // No ripple: an animated press would smear on e-ink.
++                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
++                        closeCard()
++                        try { vm.launchApp(app) } catch (_: Exception) {}
++                    }
++            )
++        }
++    }
++
++    /** Picks which apps are tools. While the drawer is locked this needs the unlock first. */
++    fun edit(dialogs: ComposeDialogManager) {
++        PatcherLock.guard(dialogs) { dialogs.activity.window.decorView.post { showEditor(dialogs) } }
++    }
++
++    private fun showEditor(dialogs: ComposeDialogManager) {
++        val activity = dialogs.activity
++        val vm = viewModel(activity) ?: return
++        val current = read(activity)
++        dialogs.showSheet {
++            val appsFlow = remember { vm.getAppList(includeHiddenApps = true, flag = null) }
++            val apps by appsFlow.collectAsState()
++            // The app list can refresh while the sheet is open; keep the first loaded one, so
++            // the ticks are not reset (the sheet saves when it closes).
++            var shown by remember { mutableStateOf<List<AppListItem>>(emptyList()) }
++            if (shown.isEmpty() && apps.isNotEmpty()) shown = candidates(activity, apps)
++            if (shown.isEmpty()) {
++                SheetTitle(stringResource(R.string.tools_list_edit_title))
++                Note(stringResource(R.string.tools_list_loading))
++            } else {
++                val list = shown
++                MultiChoiceSheet(
++                    title = stringResource(R.string.tools_list_edit_title),
++                    items = list.map { it.label },
++                    initialChecked = BooleanArray(list.size) { entryOf(activity, list[it]) in current },
++                    onConfirm = { picked ->
++                        // Keep your order and page breaks for tools that stay; new ones go to the end.
++                        val chosen = picked.map { entryOf(activity, list[it]) }
++                        val known = list.map { entryOf(activity, it) }.toSet()
++                        // A tool whose app is not installed right now is not in the picker: keep it.
++                        val before = readStored(activity)
++                        val kept = before.items.filter { it !is Entry || it in chosen || it !in known }
++                        writeStored(activity, Stored(before.firstOrder, kept + chosen.filter { it !in kept }))
++                    },
++                    onDismiss = { dialogs.dismissAll() }
++                )
++            }
++        }
++    }
++
++    // ---------------------------------------------------------------- Arrange
++    // The same editor as Home's Arrange pages (page-layout patch): a full-screen list with one
++    // divider per page, dragged by its row or moved with its arrows, removed with ✕, plus
++    // "+ Add page" and "Even split". That patch only moves dividers (Home's order comes from
++    // Edit Favorites); here the tools can be moved too, by their grab handle or arrows.
++    // The code is a copy on purpose: the two patches stay independent.
++
++    /** A row of the editor. [id] keeps a row's identity while it moves. */
++    private class ArrangeRow(val id: Int, val item: Item)
++
++    private fun tick() {
++        try { VibrationHelper.trigger(VibrationHelper.Effect.SELECT) } catch (_: Exception) {}
++    }
++
++    @Composable
++    private fun ArrangeDialog(
++        initial: Stored, labels: Map<Entry, String>,
++        onDismiss: () -> Unit, onSave: (Stored) -> Unit
++    ) {
++        val density = LocalDensity.current
++        val rows = remember { initial.items.mapIndexed { i, item -> ArrangeRow(i, item) }.toMutableStateList() }
++        var firstOrder by remember { mutableStateOf(initial.firstOrder) }
++        val latestLabels by rememberUpdatedState(labels)
++        fun label(entry: Entry): String = latestLabels[entry] ?: entry.packageName
++        var nextId by remember { mutableIntStateOf(initial.items.size) }
++        var dragIndex by remember { mutableStateOf<Int?>(null) }
++        var dragOffset by remember { mutableFloatStateOf(0f) }
++        var scrollToEndRequest by remember { mutableIntStateOf(0) }
++        val scrollState = rememberScrollState()
++        val rowHeight = 48.dp
++        val rowPx = with(density) { rowHeight.toPx() }
++        val textColor = Theme.colors.text
++        val bg = Theme.colors.background
++
++        // ---- pages and their order
++        /** Row index of the divider that starts page [page] (1 and up); page 0 has none. */
++        fun dividerOf(page: Int): Int {
++            var seen = 0
++            for (i in rows.indices) if (rows[i].item is PageBreak && ++seen == page) return i
++            return -1
++        }
++        fun pageCount(): Int = rows.count { it.item is PageBreak } + 1
++        fun orderOf(page: Int): PageOrder =
++            if (page == 0) firstOrder else (rows.getOrNull(dividerOf(page))?.item as? PageBreak)?.order ?: PageOrder.ALPHA
++        /** The rows of page [page]'s tools: from after its divider to before the next one. */
++        fun toolsOf(page: Int): IntRange {
++            val start = if (page == 0) 0 else dividerOf(page) + 1
++            var end = start
++            while (end < rows.size && rows[end].item is Entry) end++
++            return start until end
++        }
++        fun isSorted(range: IntRange): Boolean {
++            val collator = collator()
++            return range.zipWithNext().all { (a, b) ->
++                collator.compare(label(rows[a].item as Entry), label(rows[b].item as Entry)) <= 0
++            }
++        }
++        fun sortPage(page: Int) {
++            val range = toolsOf(page)
++            if (range.isEmpty() || isSorted(range)) return
++            val collator = collator()
++            val sorted = range.map { rows[it] }.sortedWith(compareBy(collator) { label(it.item as Entry) })
++            range.forEachIndexed { k, i -> rows[i] = sorted[k] }
++        }
++        fun setOrder(page: Int, order: PageOrder) {
++            if (page == 0) firstOrder = order
++            else dividerOf(page).takeIf { it >= 0 }?.let { rows[it] = ArrangeRow(rows[it].id, PageBreak(order)) }
++            if (order == PageOrder.ALPHA) sortPage(page)
++        }
++        /** A tool was moved by hand: an A-Z page it left out of order becomes Custom. */
++        fun afterToolMove() {
++            for (page in 0 until pageCount()) {
++                if (orderOf(page) == PageOrder.ALPHA && !isSorted(toolsOf(page))) setOrder(page, PageOrder.CUSTOM)
++            }
++        }
++        /** Pages changed (a divider moved, came or went): A-Z pages sort their new set of tools. */
++        fun sortAlphaPages() {
++            for (page in 0 until pageCount()) if (orderOf(page) == PageOrder.ALPHA) sortPage(page)
++        }
++        // A-Z pages show sorted from the start (a tool added since sits at the end of the list),
++        // and again once the app names have loaded.
++        LaunchedEffect(labels) { sortAlphaPages() }
++
++        fun moveTo(from: Int, target: Int) {
++            if (from !in rows.indices) return
++            val to = target.coerceIn(0, rows.lastIndex)
++            if (to != from) {
++                val isTool = rows[from].item is Entry
++                rows.add(to, rows.removeAt(from))
++                if (isTool) afterToolMove() else sortAlphaPages()
++                tick()
++            }
++        }
++
++        // Worked out before drawing, so a row that redraws alone still shows the right values.
++        // A page with no tools shows an "Empty page" line, as in Home's editor: before the
++        // divider that ends it, or at the very end. Those lines take a row on screen but are not
++        // in [rows], so each row's place on screen ([visual]) can be further down than its index.
++        val emptyBefore = BooleanArray(rows.size) { i -> rows[i].item is PageBreak && (i == 0 || rows[i - 1].item is PageBreak) }
++        val emptyAtEnd = rows.isEmpty() || rows.last().item is PageBreak
++        val visual = IntArray(rows.size)
++        val pageOfDivider = IntArray(rows.size)
++        run {
++            var extra = 0
++            var pageNumber = 1
++            for (i in rows.indices) {
++                if (emptyBefore[i]) extra++
++                visual[i] = i + extra
++                if (rows[i].item is PageBreak) pageOfDivider[i] = ++pageNumber
++            }
++        }
++        val lastVisual = (rows.size - 1) + emptyBefore.count { it } + if (emptyAtEnd) 1 else 0
++        /**
++         * The index a row dragged from [from] to screen row [target] should move to: that of the
++         * row closest to [target]. Dropped on an "Empty page" line, two dividers are equally
++         * close; the one nearer [from] is right, as taking the dragged row out shifts the rest.
++         */
++        fun rowAtVisual(target: Int, from: Int): Int {
++            var best = from
++            for (j in rows.indices) {
++                val d = abs(visual[j] - target)
++                val bestD = abs(visual[best] - target)
++                if (d < bestD || (d == bestD && abs(j - from) < abs(best - from))) best = j
++            }
++            return best
++        }
++
++        LaunchedEffect(scrollToEndRequest) {
++            if (scrollToEndRequest > 0) scrollState.scrollTo(scrollState.maxValue)
++        }
++
++        Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
++            Column(
++                modifier = Modifier
++                    .fillMaxSize()
++                    .background(bg)
++                    .padding(horizontal = 16.dp, vertical = 12.dp)
++            ) {
++                Row(
++                    modifier = Modifier.fillMaxWidth(),
++                    horizontalArrangement = Arrangement.SpaceBetween,
++                    verticalAlignment = Alignment.CenterVertically
++                ) {
++                    HeaderAction(stringResource(R.string.cancel)) { onDismiss() }
++                    Text(text = stringResource(R.string.tools_list_arrange_title), style = SettingsTheme.typography.title, color = textColor)
++                    HeaderAction(stringResource(R.string.btn_save)) { onSave(Stored(firstOrder, rows.map { it.item })) }
++                }
++                Text(
++                    text = stringResource(R.string.tools_list_arrange_hint),
++                    style = SettingsTheme.typography.body,
++                    color = textColor.copy(alpha = 0.7f),
++                    modifier = Modifier.padding(vertical = 8.dp)
++                )
++
++                Column(
++                    modifier = Modifier
++                        .weight(1f)
++                        .fillMaxWidth()
++                        .verticalScroll(scrollState)
++                ) {
++                    PageLine(
++                        text = stringResource(R.string.tools_list_page, 1), height = rowHeight,
++                        order = firstOrder, onOrder = { setOrder(0, firstOrder.next()); tick() }
++                    )
++                    rows.forEachIndexed { i, row ->
++                        val dragging = dragIndex == i
++                        val offset = if (dragging) dragOffset.coerceIn(-visual[i] * rowPx, (lastVisual - visual[i]) * rowPx) else 0f
++                        val onDragStart = { dragIndex = i; dragOffset = 0f }
++                        val onDrag = { amount: Float -> dragOffset += amount }
++                        val onDragEnd = {
++                            val from = dragIndex
++                            if (from != null && from in rows.indices) {
++                                moveTo(from, rowAtVisual(visual[from] + (dragOffset / rowPx).roundToInt(), from))
++                            }
++                            dragIndex = null
++                            dragOffset = 0f
++                        }
++                        if (emptyBefore[i]) EmptyPageRow(rowHeight)
++                        key(row.id) {
++                            val item = row.item
++                            if (item is Entry) {
++                                ToolRow(
++                                    text = label(item), height = rowHeight, offsetY = offset, dragging = dragging,
++                                    canUp = i > 0, canDown = i < rows.lastIndex,
++                                    onDragStart = onDragStart, onDrag = onDrag, onDragEnd = onDragEnd,
++                                    onUp = { moveTo(i, i - 1) }, onDown = { moveTo(i, i + 1) }
++                                )
++                            } else {
++                                val order = (item as PageBreak).order
++                                DividerRow(
++                                    text = stringResource(R.string.tools_list_page, pageOfDivider[i]),
++                                    height = rowHeight, offsetY = offset, dragging = dragging,
++                                    canUp = i > 0, canDown = i < rows.lastIndex, order = order,
++                                    onDragStart = onDragStart, onDrag = onDrag, onDragEnd = onDragEnd,
++                                    onUp = { moveTo(i, i - 1) }, onDown = { moveTo(i, i + 1) },
++                                    onOrder = {
++                                        if (i in rows.indices) {
++                                            setOrder(pageOfDivider[i] - 1, order.next())
++                                            tick()
++                                        }
++                                    },
++                                    onRemove = {
++                                        if (i in rows.indices) {
++                                            rows.removeAt(i) // its tools join the page above
++                                            sortAlphaPages()
++                                            tick()
++                                        }
++                                    }
++                                )
++                            }
++                        }
++                    }
++                    if (emptyAtEnd) EmptyPageRow(rowHeight)
++                }
++
++                Row(
++                    modifier = Modifier
++                        .fillMaxWidth()
++                        .padding(top = 8.dp),
++                    horizontalArrangement = Arrangement.spacedBy(12.dp)
++                ) {
++                    FooterButton(text = stringResource(R.string.tools_list_add_page), enabled = true, modifier = Modifier.weight(1f)) {
++                        rows.add(ArrangeRow(nextId++, PageBreak())) // new empty last page; drag it up to fill it
++                        tick()
++                        scrollToEndRequest++
++                    }
++                    FooterButton(
++                        text = stringResource(R.string.tools_list_even),
++                        enabled = rows.any { it.item is PageBreak },
++                        modifier = Modifier.weight(1f)
++                    ) {
++                        // The same number of pages, the tools shared out evenly, in their order.
++                        val tools = rows.filter { it.item is Entry }
++                        val dividers = rows.filter { it.item is PageBreak }
++                        val pageCount = dividers.size + 1
++                        val base = tools.size / pageCount
++                        val extra = tools.size % pageCount
++                        val even = ArrayList<ArrangeRow>()
++                        var next = 0
++                        for (p in 0 until pageCount) {
++                            if (p > 0) even.add(dividers[p - 1])
++                            repeat(base + if (p < extra) 1 else 0) { even.add(tools[next++]) }
++                        }
++                        rows.clear()
++                        rows.addAll(even)
++                        sortAlphaPages()
++                        tick()
++                    }
++                }
++            }
++        }
++    }
++
++    @Composable
++    private fun HeaderAction(text: String, onClick: () -> Unit) {
++        Text(
++            text = text,
++            style = SettingsTheme.typography.item,
++            color = Theme.colors.text,
++            modifier = Modifier
++                .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) { onClick() }
++                .padding(vertical = 8.dp, horizontal = 4.dp)
++        )
++    }
++
++    @Composable
++    private fun FooterButton(text: String, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
++        val color = Theme.colors.text.copy(alpha = if (enabled) 1f else 0.35f)
++        Box(
++            modifier = modifier
++                .border(1.dp, color, RoundedCornerShape(8.dp))
++                .clickable(enabled = enabled, indication = null, interactionSource = remember { MutableInteractionSource() }) { onClick() }
++                .padding(vertical = 12.dp),
++            contentAlignment = Alignment.Center
++        ) {
++            Text(text = text, style = SettingsTheme.typography.item, color = color, maxLines = 1)
++        }
++    }
++
++    /** The first page's heading; later pages are headed by their [DividerRow]. */
++    @Composable
++    private fun PageLine(text: String, height: Dp, order: PageOrder, onOrder: () -> Unit) {
++        val color = Theme.colors.text.copy(alpha = 0.6f)
++        Row(modifier = Modifier.fillMaxWidth().height(height), verticalAlignment = Alignment.CenterVertically) {
++            Text(text = text, style = SettingsTheme.typography.item, color = color, maxLines = 1)
++            Spacer(Modifier.size(8.dp))
++            Box(Modifier.weight(1f).height(1.dp).background(color))
++            Spacer(Modifier.size(8.dp))
++            OrderChip(Theme.colors.text, order, onOrder)
++        }
++    }
++
++    /** Stands for a page with no tools (two dividers together, or a divider at the top or bottom). */
++    @Composable
++    private fun EmptyPageRow(height: Dp) {
++        Box(modifier = Modifier.fillMaxWidth().height(height).padding(start = 44.dp), contentAlignment = Alignment.CenterStart) {
++            Text(
++                text = stringResource(R.string.tools_list_empty_page),
++                style = SettingsTheme.typography.item, color = Theme.colors.text.copy(alpha = 0.5f), maxLines = 1
++            )
++        }
++    }
++
++    /** A page's order, as a small outlined label. A tap goes on to the next: A-Z, Custom, Random. */
++    @Composable
++    private fun OrderChip(color: Color, order: PageOrder, onClick: () -> Unit) {
++        val text = stringResource(
++            when (order) {
++                PageOrder.ALPHA -> R.string.tools_list_order_alpha
++                PageOrder.CUSTOM -> R.string.tools_list_order_custom
++                PageOrder.RANDOM -> R.string.tools_list_order_random
++            }
++        )
++        Box(
++            modifier = Modifier
++                .border(1.dp, color, RoundedCornerShape(8.dp))
++                .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) { onClick() }
++                .padding(horizontal = 8.dp, vertical = 6.dp),
++            contentAlignment = Alignment.Center
++        ) {
++            Text(text = text, style = SettingsTheme.typography.body, color = color, maxLines = 1)
++        }
++    }
++
++    /** Vertical drag on this element, reported to the editor. */
++    private fun Modifier.rowDrag(onDragStart: () -> Unit, onDrag: (Float) -> Unit, onDragEnd: () -> Unit): Modifier =
++        pointerInput(Unit) {
++            detectVerticalDragGestures(
++                onDragStart = { onDragStart() },
++                onDragEnd = { onDragEnd() },
++                onDragCancel = { onDragEnd() }
++            ) { change, amount ->
++                change.consume()
++                onDrag(amount)
++            }
++        }
++
++    /** A page divider: drag the row anywhere, or use its arrows; ✕ removes it. */
++    @Composable
++    private fun DividerRow(
++        text: String, height: Dp, offsetY: Float, dragging: Boolean, canUp: Boolean, canDown: Boolean,
++        order: PageOrder,
++        onDragStart: () -> Unit, onDrag: (Float) -> Unit, onDragEnd: () -> Unit,
++        onUp: () -> Unit, onDown: () -> Unit, onOrder: () -> Unit, onRemove: () -> Unit
++    ) {
++        val textColor = Theme.colors.text
++        val bg = Theme.colors.background
++        val fg = if (dragging) bg else textColor
++        val start by rememberUpdatedState(onDragStart)
++        val drag by rememberUpdatedState(onDrag)
++        val end by rememberUpdatedState(onDragEnd)
++        Row(
++            modifier = Modifier
++                .zIndex(if (dragging) 1f else 0f)
++                .graphicsLayer { translationY = offsetY }
++                .fillMaxWidth()
++                .height(height)
++                .background(if (dragging) textColor else bg, RoundedCornerShape(8.dp))
++                .rowDrag({ start() }, { drag(it) }, { end() })
++                .padding(horizontal = 4.dp),
++            verticalAlignment = Alignment.CenterVertically
++        ) {
++            Icon(imageVector = Icons.Rounded.DragHandle, contentDescription = null, tint = fg)
++            Spacer(Modifier.size(8.dp))
++            Text(text = text, style = SettingsTheme.typography.item, color = fg, maxLines = 1)
++            Spacer(Modifier.size(8.dp))
++            Box(Modifier.weight(1f).height(2.dp).background(fg))
++            Spacer(Modifier.size(8.dp))
++            OrderChip(fg, order, onOrder)
++            SmallIcon(Icons.Rounded.KeyboardArrowUp, fg, canUp, onUp)
++            SmallIcon(Icons.Rounded.KeyboardArrowDown, fg, canDown, onDown)
++            SmallIcon(Icons.Rounded.Close, fg, true, onRemove)
++        }
++    }
++
++    /**
++     * A tool: drag it by its grab handle, or use its arrows. Only the handle drags, so the rest
++     * of the row still scrolls the list.
++     */
++    @Composable
++    private fun ToolRow(
++        text: String, height: Dp, offsetY: Float, dragging: Boolean, canUp: Boolean, canDown: Boolean,
++        onDragStart: () -> Unit, onDrag: (Float) -> Unit, onDragEnd: () -> Unit,
++        onUp: () -> Unit, onDown: () -> Unit
++    ) {
++        val textColor = Theme.colors.text
++        val bg = Theme.colors.background
++        val fg = if (dragging) bg else textColor
++        val start by rememberUpdatedState(onDragStart)
++        val drag by rememberUpdatedState(onDrag)
++        val end by rememberUpdatedState(onDragEnd)
++        Row(
++            modifier = Modifier
++                .zIndex(if (dragging) 1f else 0f)
++                .graphicsLayer { translationY = offsetY }
++                .fillMaxWidth()
++                .height(height)
++                .background(if (dragging) textColor else bg, RoundedCornerShape(8.dp))
++                .padding(horizontal = 4.dp),
++            verticalAlignment = Alignment.CenterVertically
++        ) {
++            Box(
++                modifier = Modifier.size(40.dp).rowDrag({ start() }, { drag(it) }, { end() }),
++                contentAlignment = Alignment.CenterStart
++            ) {
++                Icon(imageVector = Icons.Rounded.DragHandle, contentDescription = null, tint = fg.copy(alpha = 0.6f))
++            }
++            Text(
++                text = text, style = SettingsTheme.typography.item, color = fg,
++                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
++            )
++            SmallIcon(Icons.Rounded.KeyboardArrowUp, fg, canUp, onUp)
++            SmallIcon(Icons.Rounded.KeyboardArrowDown, fg, canDown, onDown)
++        }
++    }
++
++    @Composable
++    private fun SmallIcon(icon: ImageVector, tint: Color, enabled: Boolean, onClick: () -> Unit) {
++        Box(
++            modifier = Modifier
++                .size(40.dp)
++                .clickable(enabled = enabled, indication = null, interactionSource = remember { MutableInteractionSource() }) { onClick() },
++            contentAlignment = Alignment.Center
++        ) {
++            Icon(imageVector = icon, contentDescription = null, tint = tint.copy(alpha = if (enabled) 1f else 0.3f))
++        }
++    }
++
++    // ---------------------------------------------------------------- pieces
++
++    /** How Home draws its app names, so the tools look the same. */
++    private class HomeLook(
++        val fontFamily: FontFamily, val fontSize: TextUnit, val rowHeight: Dp,
++        val textAlign: TextAlign, val caps: (String) -> String
++    )
++
++    @Composable
++    private fun rememberHomeLook(): HomeLook {
++        val context = LocalContext.current
++        val scale = rememberScreenScale()
++        return remember(context, scale) {
++            val prefs = Prefs(context)
++            val typeface = try { prefs.appsFont.getFont(context, prefs.getCustomFontPathForContext("apps")) } catch (_: Exception) { null }
++            val size = prefs.appSize * scale
++            val allCaps = prefs.allCapsApps
++            val smallCaps = prefs.smallCapsApps
++            HomeLook(
++                fontFamily = if (typeface != null) FontFamily(typeface) else FontFamily.Default,
++                fontSize = size.sp,
++                // Room for one line of text plus the same kind of gap Home leaves between apps.
++                rowHeight = (size * 1.9f).dp,
++                textAlign = when (prefs.homeAlignment) { 1 -> TextAlign.Center; 2 -> TextAlign.End; else -> TextAlign.Start },
++                caps = { label -> if (allCaps) label.uppercase() else if (smallCaps) label.lowercase() else label }
++            )
++        }
++    }
++
++    /**
++     * Shows one of [pages] at a time, in rows of [rowHeight]. A vertical swipe jumps a whole page
++     * at once, with no scrolling animation (e-ink friendly). The height is the tallest page's on
++     * every page, so the sheet never jumps. With more than one page, a column of small dim dots
++     * at the side shows where you are (at the start when [dotsAtStart]); tapping it goes to the
++     * next page and wraps around.
++     */
++    @Composable
++    private fun <T> PagedList(
++        pages: List<List<T>>, rowHeight: Dp, page: Int, onPage: (Int) -> Unit, dotsAtStart: Boolean,
++        row: @Composable (item: T) -> Unit
++    ) {
++        if (pages.isEmpty()) return
++        val count = pages.size
++        val current = page.coerceIn(0, count - 1)
++        val latestCurrent by rememberUpdatedState(current)
++        val latestOnPage by rememberUpdatedState(onPage)
++        // An all-empty set of pages still gets one row, so the dots have somewhere to be.
++        val rows = pages.maxOf { it.size }.coerceAtLeast(if (count > 1) 1 else 0)
++        var dragged by remember { mutableFloatStateOf(0f) }
++        Row(
++            modifier = Modifier
++                .fillMaxWidth()
++                .height(rowHeight * rows)
++                .then(if (count > 1) Modifier.pointerInput(count) {
++                    val threshold = 32.dp.toPx()
++                    detectVerticalDragGestures(
++                        onDragStart = { dragged = 0f },
++                        onVerticalDrag = { change, amount -> change.consume(); dragged += amount },
++                        onDragEnd = {
++                            if (abs(dragged) > threshold) {
++                                // Swipe up = next page, like Home's pages.
++                                val next = (latestCurrent + if (dragged < 0) 1 else -1).coerceIn(0, count - 1)
++                                if (next != latestCurrent) latestOnPage(next)
++                            }
++                        }
++                    )
++                } else Modifier)
++        ) {
++            if (count > 1 && dotsAtStart) PageDots(count, current) { onPage((current + 1) % count) }
++            Column(modifier = Modifier.weight(1f)) {
++                for (item in pages[current]) {
++                    Box(modifier = Modifier.fillMaxWidth().height(rowHeight), contentAlignment = Alignment.CenterStart) {
++                        row(item)
++                    }
++                }
++            }
++            if (count > 1 && !dotsAtStart) PageDots(count, current) { onPage((current + 1) % count) }
++        }
++        Spacer(Modifier.height(4.dp))
++    }
++
++    /** Home-style page dots, small and dim. Past [MAX_DOTS] pages a faint "3/14" instead. */
++    @Composable
++    private fun PageDots(count: Int, current: Int, onNext: () -> Unit) {
++        val color = Theme.colors.text
++        Column(
++            modifier = Modifier
++                .width(28.dp)
++                .fillMaxHeight()
++                .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) { onNext() },
++            verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
++            horizontalAlignment = Alignment.CenterHorizontally
++        ) {
++            if (count <= MAX_DOTS) {
++                repeat(count) { i ->
++                    Box(Modifier.size(5.dp).background(color.copy(alpha = if (i == current) 0.75f else 0.2f), CircleShape))
++                }
++            } else {
++                Text("${current + 1}/$count", style = SettingsTheme.typography.body, color = color.copy(alpha = 0.5f), maxLines = 1)
++            }
++        }
++    }
++
++    @Composable
++    private fun Note(text: String) {
++        Text(text = text, style = SettingsTheme.typography.item, color = Theme.colors.text,
++            modifier = Modifier.padding(vertical = 8.dp))
++    }
++
++    /** "Tools ✦" in the quick menu (pinch on Home). [onDismiss] closes the quick menu. */
++    @Composable
++    fun QuickMenuItem(onDismiss: () -> Unit) {
++        val context = LocalContext.current
++        SettingsComposable.SettingsHomeItem(
++            title = stringResource(R.string.tools_list_quick_menu),
++            imageVector = Icons.Rounded.Construction,
++            horizontalPadding = 0.dp, verticalPadding = 8.dp, focusVerticalPadding = 16.dp,
++            onClick = {
++                onDismiss()
++                open(context.findActivity())
++            }
++        )
++    }
++
++    /**
++     * Settings > App Drawer: "Tools ✦" (opens the card) with "Edit List ✦" and "Arrange ✦"
++     * indented under it. Both sub-rows go through PatcherLock.guard, so while the drawer is locked
++     * the tools cannot be changed without the unlock.
++     */
++    @Composable
++    fun SettingsRow(dialogs: ComposeDialogManager, titleFontSize: TextUnit) {
++        val activity = dialogs.activity
++        var arranging by remember { mutableStateOf(false) }
++        SettingsComposable.SettingsSelect(
++            title = stringResource(R.string.tools_list_settings_title), option = "",
++            description = stringResource(R.string.desc_tools_list),
++            fontSize = titleFontSize, onClick = { open(activity) }
++        )
++        Indented {
++            SettingsComposable.SettingsSelect(
++                title = stringResource(R.string.tools_list_edit_row), option = "",
++                description = stringResource(R.string.desc_tools_list_edit),
++                fontSize = titleFontSize, onClick = { edit(dialogs) }
++            )
++        }
++        Indented {
++            SettingsComposable.SettingsSelect(
++                title = stringResource(R.string.tools_list_arrange_row), option = "",
++                description = stringResource(R.string.desc_tools_list_arrange),
++                fontSize = titleFontSize, onClick = { PatcherLock.guard(dialogs) { arranging = true } }
++            )
++        }
++        // Full screen: the same editor Home's Arrange pages uses.
++        if (arranging) {
++            val vm = viewModel(activity)
++            val appsFlow = remember { vm?.getAppList(includeHiddenApps = true, flag = null) }
++            val apps = appsFlow?.collectAsState()?.value ?: emptyList()
++            val byEntry = remember(apps) { candidates(activity, apps).associateBy { entryOf(activity, it) } }
++            ArrangeDialog(
++                initial = remember { readStored(activity) },
++                labels = remember(byEntry) { byEntry.mapValues { it.value.label } },
++                onDismiss = { arranging = false },
++                onSave = { arranged ->
++                    writeStored(activity, arranged)
++                    arranging = false
++                }
++            )
++        }
++    }
++
++    /** One step of the patcher's settings indent: start side only, so the value column stays aligned. */
++    @Composable
++    private fun Indented(content: @Composable () -> Unit) {
++        Box(modifier = Modifier.padding(start = 16.dp.scaled(rememberScreenScale()))) { content() }
++    }
++
++    private fun Context.findActivity(): Activity? {
++        var c: Context? = this
++        while (c is android.content.ContextWrapper) {
++            if (c is Activity) return c
++            c = c.baseContext
++        }
++        return null
++    }
++}
+diff --git a/app/src/main/res/values/strings_tools_list.xml b/app/src/main/res/values/strings_tools_list.xml
+new file mode 100644
+index 0000000..1b61d6f
+--- /dev/null
++++ b/app/src/main/res/values/strings_tools_list.xml
+@@ -0,0 +1,28 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- inkOS-Patcher: tools-list patch. Kept out of strings.xml so upstream edits never conflict.
++     The trailing star marks buttons added by inkOS-Patcher; the action name in gesture pickers
++     is a value, so it has none. -->
++<resources>
++    <string name="tools_action">Tools</string>
++    <string name="tools_list_title">Tools</string>
++    <string name="tools_list_quick_menu">Tools ✦</string>
++    <string name="tools_list_empty">No tools yet. Add them in Settings, App Drawer, under Tools.</string>
++    <string name="tools_list_edit_title">Tools: pick apps</string>
++    <string name="tools_list_arrange_title">Arrange tools</string>
++    <string name="tools_list_arrange_hint">Drag a divider to move tools between pages, or tap its arrows. Drag a tool by its handle to reorder it: its page then turns Custom. Tap a page\'s order to change it: A–Z, Custom, or Random (new each time Tools opens).</string>
++    <string name="tools_list_page">Page %1$d</string>
++    <string name="tools_list_empty_page">Empty page</string>
++    <string name="tools_list_add_page">+ Add page</string>
++    <string name="tools_list_even">Even split</string>
++    <string name="tools_list_order_alpha">A–Z</string>
++    <string name="tools_list_order_custom">Custom</string>
++    <string name="tools_list_order_random">Random</string>
++    <string name="tools_list_loading">Loading apps…</string>
++    <!-- Settings > App Drawer. The sub-rows sit indented under "Tools", so they drop its name. -->
++    <string name="tools_list_settings_title">Tools ✦</string>
++    <string name="desc_tools_list">Apps kept within reach, also while the App Drawer is off. Opens with the Tools gesture action or the quick menu (pinch)</string>
++    <string name="tools_list_edit_row">Edit List ✦</string>
++    <string name="desc_tools_list_edit">Pick which apps are tools</string>
++    <string name="tools_list_arrange_row">Arrange ✦</string>
++    <string name="desc_tools_list_arrange">Pages, and each page\'s order: A–Z, Custom or Random</string>
++</resources>
+-- 
+2.43.0
+

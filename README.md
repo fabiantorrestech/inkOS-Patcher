@@ -1,6 +1,6 @@
 # inkOS-Patcher
 
-Builds [inkOS](https://github.com/gezimos/inkOS) releases with nine extra patches. Settings they add end with **✦** and sit indented under the stock setting they belong to:
+Builds [inkOS](https://github.com/gezimos/inkOS) releases with ten extra patches. Settings they add end with **✦** and sit indented under the stock setting they belong to:
 
 - **Settings backup: backups that work in both apps.** Settings → Backup & Restore files from the patched app also restore cleanly in stock inkOS:
 
@@ -95,6 +95,20 @@ Builds [inkOS](https://github.com/gezimos/inkOS) releases with nine extra patche
   The touch that wakes a faded widget also goes to the widget: a swipe scrolls it right away, a tap presses what is under your finger. A swipe near a lit widget never turns Toggle off. Edit mode always shows it fully.
 
 - **Home apps higher: move the home apps above the middle.** Stock inkOS centers the home apps and only lets you move them down. Now the edit-mode drag handle (and Settings → Home → Home Apps Y Offset) also moves them up, until their middle is 64 dp below the top of the screen, which leaves room to raise a bottom widget. No new setting.
+- **Tools: your set-aside apps, one gesture away.** A short list of the apps you want within reach (calculator, calendar, clock, ...) that takes no Home slot and never opens the app drawer:
+
+  | Part | How it works |
+  | --- | --- |
+  | Open it | Assign the new **Tools** action to any gesture (Settings → Gestures: swipes, double tap, clock or date tap, the bottom shortcuts), or pinch Home and pick **Tools ✦** at the top of the quick menu. |
+  | Use it | A card at the bottom of Home with plain labels in your Home font, size and alignment (no icons), each page in its own order. Tap a tool to launch it. No search, no way to your other apps, and nothing to edit there. It appears and closes in one frame, with no slide animation (e-ink friendly): tap outside it, press Back, or pick a tool. |
+  | Pages | Pages instead of scrolling: swipe up or down to jump a whole page at once with no animation (e-ink friendly). Small dim dots at the side show the page, like Home's; tap them for the next page. |
+  | Pick the apps | Settings → App Drawer → **Tools ✦** → **Edit List ✦** (indented under it). Hidden apps can be tools too. New tools go to the end. |
+  | Order and pages | Settings → App Drawer → **Tools ✦** → **Arrange ✦** opens the same editor as Home's Arrange pages: drag a page divider (or tap its ▲ ▼) to move tools between pages, ✕ removes a page, **+ Add page** adds one, **Even split** shares the tools out evenly. Tools move too: drag one by its handle, or tap its ▲ ▼. **Save** applies it. With no dividers, pages fill up by themselves; a page with more tools than fit is split; two dividers together make an empty page, as on Home. |
+  | Order of a page | In Arrange, each page shows its order on its divider (on the **Page 1** line for the first page). Tap it to change: **A–Z** (the default), **Custom**, or **Random** (a new order every time Tools opens). Moving a tool out of alphabetical order turns its page to Custom by itself. Only the tools between a page's dividers are ordered; they never leave their page. |
+  | With the drawer off | Tools still opens. While the drawer is off and locked, Edit List and Arrange need your unlock, so Tools can't be used to get around the lock. |
+
+  The list is saved in backups and per launcher profile.
+
 
 Unofficial build, not made by the inkOS developer. Supports inkOS **v0.6 and later**.
 
@@ -209,6 +223,15 @@ Only the page indicator beside the home apps changes. The bottom "Page Dots" wid
 - **`SettingsFragment.kt`.** One call draws the rows under the Android widget settings.
 - **`GestureHelper.kt`.** A few lines: a touch that starts on the widget is skipped by Home's gestures (Swipes On Widget = Widget).
 - **Stored settings:** `ANDROID_WIDGET_FADE_MODE`, `_FADED_OPACITY`, `_LIT_SECONDS`, `_TOUCH_AREA`, `_FADE_STYLE`, `_BLUR` (backed up, in theme exports and per launcher profile), `ANDROID_WIDGET_SWIPES` (backed up).
+
+### What the tools-list patch changes
+
+Sits on app-drawer-toggle (doc/adr/0002), for the lock.
+
+- **New file `ui/tools/ToolsList.kt`.** The stored list (`TOOLS_LIST`, one line per item in display order: a tool as `package|activity|user serial`, a page break as `#page`, `#page custom` or `#page shuffle` by its page's order; a first line `#first custom` / `#first shuffle` gives page 1's), the Tools card (its own instant view over Home, pages in Home's look), the app picker, the Arrange editor (a copy of page-layout's divider editor, plus draggable tools and a per-page order: A–Z, Custom, Random), the quick menu item and the settings rows.
+- **New file `res/values/strings_tools_list.xml`.** Its strings.
+- **`Constants.kt`.** The `OpenTools` action and its label (stock inkOS falls back to a gesture's default for an action name it doesn't know, so backups stay safe).
+- **`GestureHelper.kt`, `HomeUI.kt`, `SettingsFragment.kt`.** One line each: run the action, the quick menu item, the Tools List row.
 
 ### What the home-apps-higher patch changes
 
