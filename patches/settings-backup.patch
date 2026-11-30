@@ -1,4 +1,4 @@
-From 928b7adbea9d8ac8744077b350c8130987a80bd0 Mon Sep 17 00:00:00 2001
+From f50bc15f7e59f901515afee8d348d40ea1fa0b9e Mon Sep 17 00:00:00 2001
 From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
 Date: Fri, 20 Nov 2026 20:44:34 +0000
 Subject: [PATCH] Backup: keep patcher settings in a vanilla-safe section
@@ -29,17 +29,17 @@ it replaces the current profiles.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01AeXNKn1J4RMNctKNJG3DJC
 ---
- .../gezimos/inkos/data/PatcherBackup.kt       | 219 ++++++++++++++++++
+ .../gezimos/inkos/data/PatcherBackup.kt       | 220 ++++++++++++++++++
  .../com/github/gezimos/inkos/data/Prefs.kt    |   5 +-
- 2 files changed, 223 insertions(+), 1 deletion(-)
+ 2 files changed, 224 insertions(+), 1 deletion(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/data/PatcherBackup.kt
 
 diff --git a/app/src/main/java/com/github/gezimos/inkos/data/PatcherBackup.kt b/app/src/main/java/com/github/gezimos/inkos/data/PatcherBackup.kt
 new file mode 100644
-index 0000000..040a64d
+index 0000000..635b3fd
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/data/PatcherBackup.kt
-@@ -0,0 +1,219 @@
+@@ -0,0 +1,220 @@
 +package com.github.gezimos.inkos.data
 +
 +import android.content.Context
@@ -98,6 +98,7 @@ index 0000000..040a64d
 +        "ANDROID_WIDGET_FADE_STYLE" to Type.INT,
 +        "ANDROID_WIDGET_SWIPES" to Type.INT,
 +        "ANDROID_WIDGET_BLUR" to Type.INT,
++        "TOOLS_LIST" to Type.STRING,                     // tools-list
 +        HOME_PAGE_SIZES to Type.STRING,                  // page-layout
 +        "APP_DRAWER_LOCK_METHOD" to Type.STRING,         // app-drawer-toggle (lock)
 +        "APP_DRAWER_LOCK_PASSWORD" to Type.STRING,
