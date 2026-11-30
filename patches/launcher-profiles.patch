@@ -1,26 +1,39 @@
-From 08fae47ffc03e8042a09166388ed5450c4188756 Mon Sep 17 00:00:00 2001
+From f3f3fc34c39a8fe3bb43381226369ea20c94a0e9 Mon Sep 17 00:00:00 2001
 From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
 Date: Sun, 29 Nov 2026 16:51:58 -0600
 Subject: [PATCH] Launcher Profiles: scheduled launcher setups (inkOS-Patcher)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
 
-Adds Settings > Advanced > "Launcher Profiles". A profile holds the look
-and layout (inkOS's theme keys plus the patcher's look keys), the Home
-apps, the hidden apps and whether the App Drawer is on. The current
-setup becomes "Default" the first time the screen opens.
+Adds "Launcher Profiles ✦", its own Settings page: the first row of the
+main Settings screen (also linked from Settings > Advanced). A profile
+holds every inkOS setting: look, layout, Home apps, hidden apps,
+gestures, the App Drawer switch and which unlocks its drawer lock needs.
+Only device state stays shared: setup/onboarding markers, caches, the
+bound Android widget id, lock mode, and how each unlock is set up (one
+password, QR code, sentence, math level, wait time for all profiles).
+The current setup becomes "Default" the first time the page opens.
 
+- Each profile shows and sets its own Locks (Password / Timed wait /
+  Type a sentence / Math / QR, none = no lock). A newly ticked unlock
+  is set up (or kept) first; the setup is shared.
 - Weekly rules: days + start/end; an end at or before the start crosses
   midnight and belongs to the start day.
 - First profile with a matching rule wins; otherwise the default.
 - Schedules switch; a manual switch holds until the schedule next
   changes.
-- Leaving a profile saves its look, Home apps and hidden apps into it.
-  The drawer On/Off is set in the profile and never auto-saved, so one
-  unlock does not weaken the profile.
+- Leaving a profile saves all its live settings into it, the App Drawer
+  switch included.
 - Checked while Home shows: on resume, every minute, on clock or time
-  zone change. A look change restarts Home like a theme import.
+  zone change. A change beyond Home apps and hidden apps restarts Home
+  like a theme import.
 - While the app drawer is locked (app-drawer-toggle), switching by hand,
   every profile edit, Hidden Apps and Search Hidden Apps need the unlock.
   Scheduled switches never do.
+- Profiles saved by older versions (look, Home apps, hidden apps, drawer
+  On/Off) still work: switching to one leaves other settings as they
+  are, and it gets the lock it had then; leaving it saves everything.
 
 Stored in the prefs file inkos_patcher_profiles (JSON written by hand).
 Sits on the app-drawer-toggle patch. Logic lives in ui/profiles/;
@@ -30,14 +43,14 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  .../gezimos/inkos/helper/EditModeHelper.kt    |   2 +
  .../github/gezimos/inkos/ui/HomeFragment.kt   |   1 +
- .../gezimos/inkos/ui/SettingsFragment.kt      |  12 +-
+ .../gezimos/inkos/ui/SettingsFragment.kt      |  22 +-
  .../inkos/ui/dialogs/ComposeDialogManager.kt  |   1 +
- .../inkos/ui/profiles/LauncherProfile.kt      | 165 +++++++++
- .../inkos/ui/profiles/LauncherProfiles.kt     | 255 ++++++++++++++
- .../ui/profiles/LauncherProfilesScreens.kt    | 323 ++++++++++++++++++
+ .../inkos/ui/profiles/LauncherProfile.kt      | 190 +++++++++
+ .../inkos/ui/profiles/LauncherProfiles.kt     | 294 +++++++++++++
+ .../ui/profiles/LauncherProfilesScreens.kt    | 392 ++++++++++++++++++
  .../inkos/ui/profiles/ProfileSchedule.kt      |  70 ++++
- .../res/values/strings_launcher_profiles.xml  |  48 +++
- 9 files changed, 874 insertions(+), 3 deletions(-)
+ .../res/values/strings_launcher_profiles.xml  |  51 +++
+ 9 files changed, 1020 insertions(+), 3 deletions(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/profiles/LauncherProfile.kt
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/profiles/LauncherProfiles.kt
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/profiles/LauncherProfilesScreens.kt
@@ -77,10 +90,48 @@ index e5514ec..4659e8d 100644
              requireContext().getSystemService(Vibrator::class.java)
          } catch (_: Exception) {
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt b/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt
-index ef82574..2887366 100644
+index ef82574..0c62e7d 100644
 --- a/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt
-@@ -841,6 +841,12 @@ class SettingsFragment : Fragment() {
+@@ -153,6 +153,7 @@ sealed interface SettingsRoute {
+     data object Advanced : SettingsRoute
+     data object Support : SettingsRoute
+     data object Extras : SettingsRoute
++    data object Profiles : SettingsRoute // inkOS-Patcher: launcher-profiles
+ 
+     fun title(context: Context): String = when (this) {
+         Home -> context.getString(R.string.settings_name)
+@@ -165,6 +166,7 @@ sealed interface SettingsRoute {
+         Advanced -> context.getString(R.string.advanced_settings_title)
+         Support -> "Support"
+         Extras -> "Extras"
++        Profiles -> context.getString(R.string.launcher_profiles_dialog_title) // inkOS-Patcher: launcher-profiles
+     }
+ }
+ 
+@@ -542,6 +544,7 @@ class SettingsFragment : Fragment() {
+             SettingsRoute.Advanced -> AdvancedContent(fontSize)
+             SettingsRoute.Support -> SupportContent(fontSize)
+             SettingsRoute.Extras -> ExtrasContent(fontSize)
++            SettingsRoute.Profiles -> com.github.gezimos.inkos.ui.profiles.LauncherProfilesScreens.Page(dialogBuilder, fontSize) // inkOS-Patcher: launcher-profiles
+         }
+     }
+ 
+@@ -560,6 +563,13 @@ class SettingsFragment : Fragment() {
+         val titleFontSize = if (fontSize.isSpecified) (fontSize.value * 1.5).sp else fontSize
+         val privateSpaceManager = remember { ProfileManager(requireContext()) }
+         Column(modifier = Modifier.fillMaxWidth()) {
++            SettingsHomeItem( // inkOS-Patcher: launcher-profiles (its own page, first in Settings)
++                title = stringResource(R.string.launcher_profiles_title),
++                imageVector = com.github.gezimos.inkos.ui.profiles.LauncherProfilesScreens.icon,
++                description = stringResource(R.string.desc_launcher_profiles),
++                titleFontSize = titleFontSize,
++                onClick = { navigateTo(SettingsRoute.Profiles) },
++            )
+             SettingsHomeItem(
+                 title = stringResource(R.string.settings_home_title),
+                 imageVector = Icons.Rounded.Widgets,
+@@ -841,6 +851,12 @@ class SettingsFragment : Fragment() {
                  titleFontSize = titleFontSize,
                  onClick = { dialogBuilder.showThemeDialog() }
              )
@@ -88,12 +139,12 @@ index ef82574..2887366 100644
 +                title = stringResource(R.string.launcher_profiles_title),
 +                description = stringResource(R.string.desc_launcher_profiles),
 +                titleFontSize = titleFontSize,
-+                onClick = { com.github.gezimos.inkos.ui.profiles.LauncherProfilesScreens.showList(dialogBuilder) }
++                onClick = { navigateTo(SettingsRoute.Profiles) }
 +            )
              SettingsHomeItem(
                  title = stringResource(changeLauncherText) + if (!isinkosDefault(requireContext())) "*" else "",
                  description = "Choose which launcher to use as your home screen",
-@@ -1340,10 +1346,10 @@ class SettingsFragment : Fragment() {
+@@ -1340,10 +1356,10 @@ class SettingsFragment : Fragment() {
                  option = if (drawerState.hiddenApps.isEmpty()) "None" else "${drawerState.hiddenApps.size} hidden",
                  fontSize = titleFontSize,
                  description = stringResource(R.string.desc_hidden_apps),
@@ -106,7 +157,7 @@ index ef82574..2887366 100644
              )
              SettingsSelect(
                  title = getString(R.string.app_shortcuts),
-@@ -1448,7 +1454,7 @@ class SettingsFragment : Fragment() {
+@@ -1448,7 +1464,7 @@ class SettingsFragment : Fragment() {
              SettingsSwitch(text = stringResource(R.string.search_hidden_apps), fontSize = titleFontSize,
                  description = stringResource(R.string.desc_search_hidden),
                  defaultState = uiState.appDrawerSearchHiddenAppsEnabled, enabled = uiState.appDrawerSearchEnabled,
@@ -129,15 +180,16 @@ index 8e8e8d9..092fc0f 100644
                  onDismiss = sheetHost::dismiss
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/profiles/LauncherProfile.kt b/app/src/main/java/com/github/gezimos/inkos/ui/profiles/LauncherProfile.kt
 new file mode 100644
-index 0000000..4e1eae3
+index 0000000..4b5a744
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/profiles/LauncherProfile.kt
-@@ -0,0 +1,165 @@
+@@ -0,0 +1,190 @@
 +package com.github.gezimos.inkos.ui.profiles
 +
 +import android.content.Context
 +import android.content.SharedPreferences
 +import androidx.core.content.edit
++import com.github.gezimos.inkos.ui.lock.PatcherLock
 +import org.json.JSONArray
 +import org.json.JSONObject
 +
@@ -216,21 +268,24 @@ index 0000000..4e1eae3
 +}
 +
 +/**
-+ * A saved launcher setup. [snapshot] holds look, layout, Home apps and hidden apps and is saved
-+ * automatically when the profile is left. [drawerEnabled] is set on purpose in the profile screen
-+ * and never auto-saved, so unlocking the drawer once does not weaken the profile for next time.
++ * A saved launcher setup. [snapshot] holds every inkOS setting (see
++ * [LauncherProfiles.isProfileKey]): look, layout, Home apps, hidden apps, gestures, the App Drawer
++ * switch and which unlocks the drawer lock needs. It is saved automatically when the profile is
++ * left. [full] is false for profiles saved by older versions, which only held look, Home apps,
++ * hidden apps and the drawer switch; switching to one leaves every other setting as it is, and
++ * leaving it saves everything.
 + */
 +data class LauncherProfile(
 +    val id: String,
 +    val name: String,
-+    val drawerEnabled: Boolean,
 +    val snapshot: Map<String, StoredPref>,
-+    val rules: List<ProfileRule>
++    val rules: List<ProfileRule>,
++    val full: Boolean = true
 +) {
 +    fun toJson(): JSONObject = JSONObject()
 +        .put("id", id)
 +        .put("name", name)
-+        .put("drawerEnabled", drawerEnabled)
++        .put("full", full)
 +        .put("snapshot", JSONObject().apply { snapshot.forEach { (k, v) -> put(k, v.toJson()) } })
 +        .put("rules", JSONArray().apply { rules.forEach { put(it.toJson()) } })
 +
@@ -242,12 +297,17 @@ index 0000000..4e1eae3
 +                for (key in s.keys()) StoredPref.fromJson(s.optJSONObject(key) ?: continue)?.let { snap[key] = it }
 +            }
 +            val rulesArr = o.optJSONArray("rules") ?: JSONArray()
++            val full = o.optBoolean("full", false)
++            // Older versions kept the drawer switch outside the snapshot.
++            if (!full && "APP_DRAWER_ENABLED" !in snap) {
++                snap["APP_DRAWER_ENABLED"] = StoredPref('b', o.optBoolean("drawerEnabled", true).toString())
++            }
 +            return LauncherProfile(
 +                id = id,
 +                name = o.optString("name", id),
-+                drawerEnabled = o.optBoolean("drawerEnabled", true),
 +                snapshot = snap,
-+                rules = (0 until rulesArr.length()).mapNotNull { rulesArr.optJSONObject(it)?.let(ProfileRule::fromJson) }
++                rules = (0 until rulesArr.length()).mapNotNull { rulesArr.optJSONObject(it)?.let(ProfileRule::fromJson) },
++                full = full
 +            )
 +        }
 +    }
@@ -268,10 +328,26 @@ index 0000000..4e1eae3
 +
 +    fun load(context: Context): List<LauncherProfile> {
 +        val raw = prefs(context).getString(KEY_PROFILES, null) ?: return emptyList()
-+        return try {
++        val list = try {
 +            val arr = JSONArray(raw)
 +            (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let(LauncherProfile::fromJson) }
 +        } catch (_: Exception) { emptyList() }
++        return migrateLocks(context, list)
++    }
++
++    /**
++     * Older versions had one lock for all profiles. A profile from then gets that lock's methods
++     * once, so upgrading never drops a lock.
++     */
++    private fun migrateLocks(context: Context, list: List<LauncherProfile>): List<LauncherProfile> {
++        if (list.none { !it.full && PatcherLock.KEY_METHOD !in it.snapshot }) return list
++        val live = PatcherLock.prefs(context).getString(PatcherLock.KEY_METHOD, PatcherLock.METHOD_OFF) ?: PatcherLock.METHOD_OFF
++        val migrated = list.map {
++            if (it.full || PatcherLock.KEY_METHOD in it.snapshot) it
++            else it.copy(snapshot = it.snapshot + (PatcherLock.KEY_METHOD to StoredPref('s', live)))
++        }
++        save(context, migrated)
++        return migrated
 +    }
 +
 +    fun save(context: Context, profiles: List<LauncherProfile>) {
@@ -300,10 +376,10 @@ index 0000000..4e1eae3
 +}
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/profiles/LauncherProfiles.kt b/app/src/main/java/com/github/gezimos/inkos/ui/profiles/LauncherProfiles.kt
 new file mode 100644
-index 0000000..f16ca27
+index 0000000..e9bb687
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/profiles/LauncherProfiles.kt
-@@ -0,0 +1,255 @@
+@@ -0,0 +1,294 @@
 +package com.github.gezimos.inkos.ui.profiles
 +
 +import android.app.Activity
@@ -331,10 +407,11 @@ index 0000000..f16ca27
 +/**
 + * inkOS-Patcher: "Launcher Profiles" (launcher-profiles patch).
 + *
-+ * A profile is a saved setup: look and layout (inkOS's theme keys plus the patcher's look keys),
-+ * the Home apps, hidden apps, and whether the App Drawer is on. Weekly rules pick a profile;
-+ * outside every rule the default profile applies. Leaving a profile saves its live settings
-+ * into it first (except the drawer switch, see [LauncherProfile]).
++ * A profile is a saved setup of every inkOS setting ([isProfileKey]): look, layout, Home apps,
++ * hidden apps, gestures, the App Drawer switch and which unlocks the drawer lock needs. Only
++ * device state stays shared ([SHARED_KEYS]), including how each unlock is set up (one password,
++ * one QR code, ...). Weekly rules pick a profile; outside every rule the default profile applies.
++ * Leaving a profile saves its live settings into it first.
 + *
 + * The schedule is checked while Home is showing (on resume, every minute, and when the clock or
 + * time zone changes), so a switch never happens under an open Settings screen.
@@ -342,8 +419,27 @@ index 0000000..f16ca27
 + * scheduled switches never do.
 + */
 +object LauncherProfiles {
-+    /** Look/layout settings other patches add. Kept by name so this patch needs none of them. */
-+    private val PATCHER_LOOK_KEYS = setOf(
++    /**
++     * Settings every profile shares: device and setup state, caches, the bound Android widget
++     * (its id belongs to the widget host), and how each unlock is set up. Kept by name so this
++     * patch needs none of the patches that add them.
++     */
++    private val SHARED_KEYS = setOf(
++        "APP_VERSION", "FIRST_OPEN", "ONBOARDING_PAGE", "INITIAL_LAUNCH_COMPLETED", "guide_shown",
++        "LOCK_MODE", "APP_DRAWER_APPS_PER_PAGE_CACHE", "APP_DRAWER_CONTAINER_HEIGHT_CACHE",
++        Constants.PrefKeys.ANDROID_WIDGET_ID,
++        PatcherLock.KEY_WAIT_UNTIL, "APP_DRAWER_LOCK_PASSWORD", "APP_DRAWER_LOCK_WAIT_MINUTES",
++        "APP_DRAWER_LOCK_SENTENCE", "APP_DRAWER_LOCK_MATH_COUNT", "APP_DRAWER_LOCK_MATH_LEVEL",
++        "APP_DRAWER_LOCK_QR"
++    )
++    private val SHARED_PREFIXES = listOf("tooltip_")
++
++    /** Whether [key] belongs to the profile (true for every setting but [SHARED_KEYS]). */
++    fun isProfileKey(key: String): Boolean =
++        key !in SHARED_KEYS && SHARED_PREFIXES.none { key.startsWith(it) }
++
++    /** What profiles from older versions held, for switching to one of those. */
++    private val LEGACY_LOOK_KEYS = setOf(
 +        "APP_DRAWER_REVEAL_MODE",
 +        "PAGE_INDICATOR_SIDE", "PAGE_INDICATOR_AUTO_HIDE", "PAGE_INDICATOR_OPACITY",
 +        "PAGE_INDICATOR_STYLE", "PAGE_INDICATOR_FADED_OPACITY", "PAGE_INDICATOR_FADE_STYLE",
@@ -355,21 +451,20 @@ index 0000000..f16ca27
 +    /** Home slot n: APP_NAME_n, APP_PACKAGE_n, ... (gesture apps like APP_NAME_SWIPE_LEFT stay global). */
 +    private val HOME_SLOT = Regex("^(APP_NAME|APP_PACKAGE|APP_ACTIVITY|APP_USER|APP_SHORTCUT_ID)_\\d+$")
 +
-+    private fun isManaged(key: String, themeKeys: Set<String>): Boolean =
-+        key in themeKeys || key in PATCHER_LOOK_KEYS || key in HIDDEN_KEYS || HOME_SLOT.matches(key)
++    private fun isLegacyKey(key: String, themeKeys: Set<String>): Boolean =
++        key in themeKeys || key in LEGACY_LOOK_KEYS || key in HIDDEN_KEYS || HOME_SLOT.matches(key) ||
++            key == AppDrawerToggle.PREF_KEY || key == PatcherLock.KEY_METHOD
 +
 +    /** The Prefs instance MainViewModel listens to, so Home refreshes after a switch. */
 +    private fun livePrefs(activity: Activity): Prefs =
 +        (activity as? ComponentActivity)?.let { ViewModelProvider(it)[MainViewModel::class.java].getPrefs() }
 +            ?: Prefs(activity)
 +
-+    /** The current settings this patch keeps per profile. */
++    /** Every current setting a profile keeps. */
 +    fun capture(context: Context): Map<String, StoredPref> {
-+        val prefs = Prefs(context)
-+        val themeKeys = prefs.themeExportKeys
 +        val out = LinkedHashMap<String, StoredPref>()
-+        for ((key, value) in prefs.sharedPrefs.all) {
-+            if (!isManaged(key, themeKeys)) continue
++        for ((key, value) in Prefs(context).sharedPrefs.all) {
++            if (!isProfileKey(key)) continue
 +            StoredPref.of(value)?.let { out[key] = it }
 +        }
 +        return out
@@ -394,7 +489,6 @@ index 0000000..f16ca27
 +    fun newProfile(context: Context, name: String) = LauncherProfile(
 +        id = UUID.randomUUID().toString(),
 +        name = name,
-+        drawerEnabled = AppDrawerToggle.isEnabled(context),
 +        snapshot = capture(context),
 +        rules = emptyList()
 +    )
@@ -439,27 +533,34 @@ index 0000000..f16ca27
 +        val activeId = ProfileStore.activeId(activity)
 +        if (activeId != null && activeId != targetId) {
 +            val live = capture(activity)
-+            ProfileStore.update(activity, activeId) { it.copy(snapshot = live) }
++            ProfileStore.update(activity, activeId) { it.copy(snapshot = live, full = true) }
 +        }
 +        val lookChanged = apply(activity, target)
 +        ProfileStore.setActive(activity, targetId)
 +        return lookChanged
 +    }
 +
-+    /** Writes [profile] over the live settings. Managed keys it does not have are removed (back to defaults). */
++    /**
++     * Writes [profile] over the live settings. Profile settings it does not have are removed (back
++     * to defaults); for an older profile ([LauncherProfile.full] false) only the ones it knew.
++     * True when anything beyond Home apps and hidden apps changed, so Home restarts.
++     */
 +    private fun apply(activity: Activity, profile: LauncherProfile): Boolean {
 +        val prefs = livePrefs(activity)
 +        val sp = prefs.sharedPrefs
 +        val themeKeys = prefs.themeExportKeys
++        val owned: (String) -> Boolean =
++            if (profile.full) { key -> isProfileKey(key) } else { key -> isProfileKey(key) && isLegacyKey(key, themeKeys) }
 +        val before = HashMap(sp.all)
 +        sp.edit(commit = true) {
-+            for (key in before.keys) if (isManaged(key, themeKeys) && key !in profile.snapshot) remove(key)
-+            for ((key, value) in profile.snapshot) if (isManaged(key, themeKeys)) value.writeTo(this, key)
-+            putBoolean(AppDrawerToggle.PREF_KEY, profile.drawerEnabled)
++            for (key in before.keys) if (owned(key) && key !in profile.snapshot) remove(key)
++            for ((key, value) in profile.snapshot) if (isProfileKey(key)) value.writeTo(this, key)
 +            remove(PatcherLock.KEY_WAIT_UNTIL)
 +        }
 +        val after = sp.all
-+        val lookChanged = (themeKeys + PATCHER_LOOK_KEYS).any { before[it] != after[it] }
++        val lookChanged = (before.keys + after.keys).any { key ->
++            before[key] != after[key] && !HOME_SLOT.matches(key) && key !in HIDDEN_KEYS
++        }
 +        if (lookChanged) {
 +            // inkOS's own theme import does the rest: theme, wallpaper, refresh.
 +            try { prefs.loadThemeFromJson(prefs.saveThemeToJson()) } catch (_: Exception) { prefs.triggerForceRefreshHome() }
@@ -515,12 +616,26 @@ index 0000000..f16ca27
 +    fun rename(context: Context, id: String, name: String) =
 +        ProfileStore.update(context, id) { it.copy(name = name.trim().ifEmpty { it.name }) }
 +
-+    /** Sets a profile's drawer switch; for the active profile the live switch follows. */
-+    fun setDrawerEnabled(context: Context, id: String, enabled: Boolean) {
-+        ProfileStore.update(context, id) { it.copy(drawerEnabled = enabled) }
++    /** The unlock method ids [id]'s drawer lock needs (live for the active profile); empty = no lock. */
++    fun lockIds(context: Context, id: String): List<String> {
++        val raw = if (ProfileStore.activeId(context) == id) {
++            PatcherLock.prefs(context).getString(PatcherLock.KEY_METHOD, PatcherLock.METHOD_OFF)
++        } else {
++            ProfileStore.load(context).firstOrNull { it.id == id }?.snapshot?.get(PatcherLock.KEY_METHOD)?.value
++        }
++        return (raw ?: PatcherLock.METHOD_OFF).split(',').map { it.trim() }.filter { it.isNotEmpty() }
++    }
++
++    /** Sets which unlocks [id]'s drawer lock needs; for the active profile the live lock follows. */
++    fun setLockIds(context: Context, id: String, ids: List<String>) {
++        val value = ids.joinToString(",")
 +        if (ProfileStore.activeId(context) == id) {
-+            PatcherLock.cancelWait(context)
-+            AppDrawerToggle.setEnabled(context, enabled)
++            PatcherLock.prefs(context).edit(commit = true) {
++                putString(PatcherLock.KEY_METHOD, value)
++                remove(PatcherLock.KEY_WAIT_UNTIL)
++            }
++        } else {
++            ProfileStore.update(context, id) { it.copy(snapshot = it.snapshot + (PatcherLock.KEY_METHOD to StoredPref('s', value))) }
 +        }
 +    }
 +
@@ -561,10 +676,10 @@ index 0000000..f16ca27
 +}
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/profiles/LauncherProfilesScreens.kt b/app/src/main/java/com/github/gezimos/inkos/ui/profiles/LauncherProfilesScreens.kt
 new file mode 100644
-index 0000000..81213e1
+index 0000000..2777563
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/profiles/LauncherProfilesScreens.kt
-@@ -0,0 +1,323 @@
+@@ -0,0 +1,392 @@
 +package com.github.gezimos.inkos.ui.profiles
 +
 +import android.content.Context
@@ -586,10 +701,12 @@ index 0000000..81213e1
 +import androidx.compose.material.icons.filled.Add
 +import androidx.compose.material.icons.rounded.RadioButtonChecked
 +import androidx.compose.material.icons.rounded.RadioButtonUnchecked
++import androidx.compose.material.icons.rounded.SwitchAccount
 +import androidx.compose.material3.Text
 +import androidx.compose.material3.TextButton
 +import androidx.compose.runtime.Composable
 +import androidx.compose.runtime.getValue
++import androidx.compose.runtime.key
 +import androidx.compose.runtime.mutableIntStateOf
 +import androidx.compose.runtime.mutableStateOf
 +import androidx.compose.runtime.remember
@@ -597,77 +714,101 @@ index 0000000..81213e1
 +import androidx.compose.ui.Alignment
 +import androidx.compose.ui.Modifier
 +import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.vector.ImageVector
++import androidx.compose.ui.platform.LocalContext
 +import androidx.compose.ui.res.stringResource
 +import androidx.compose.ui.text.style.TextAlign
++import androidx.compose.ui.unit.TextUnit
 +import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.isSpecified
++import androidx.compose.ui.unit.sp
 +import com.github.gezimos.inkos.R
 +import com.github.gezimos.inkos.style.SettingsTheme
 +import com.github.gezimos.inkos.style.Theme
 +import com.github.gezimos.inkos.ui.compose.SettingsComposable
 +import com.github.gezimos.inkos.ui.dialogs.ComposeDialogManager
 +import com.github.gezimos.inkos.ui.dialogs.SheetTitle
++import com.github.gezimos.inkos.ui.lock.LockChoice
 +import com.github.gezimos.inkos.ui.lock.LockConfirmSheet
 +import com.github.gezimos.inkos.ui.lock.LockHost
 +import com.github.gezimos.inkos.ui.lock.LockInputSheet
++import com.github.gezimos.inkos.ui.lock.LockMethod
++import com.github.gezimos.inkos.ui.lock.LockMultiChoiceSheet
 +import com.github.gezimos.inkos.ui.lock.PatcherLock
 +
 +/**
-+ * inkOS-Patcher: the Launcher Profiles screens (launcher-profiles patch), as a chain of inkOS
-+ * bottom sheets: profile list → one profile → its rules → one rule. Every change goes through
++ * inkOS-Patcher: the Launcher Profiles screens (launcher-profiles patch). [Page] is its own
++ * Settings page (first row of Settings, also under Advanced); a profile opens as a chain of inkOS
++ * bottom sheets: one profile → its locks / its rules → one rule. Every change goes through
 + * [PatcherLock.guard], so while the drawer is locked it needs the unlock.
 + */
 +object LauncherProfilesScreens {
 +
-+    fun showList(dialogs: ComposeDialogManager) {
-+        val context = dialogs.activity
-+        val profiles = LauncherProfiles.ensureInitialized(context)
-+        val activeId = ProfileStore.activeId(context)
-+        val defaultId = ProfileStore.defaultId(context)
-+        val schedulesOn = ProfileStore.schedulesEnabled(context)
-+        LockHost(dialogs).show { close ->
-+            SheetTitle(stringResource(R.string.launcher_profiles_dialog_title))
-+            Column(modifier = Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
++    /** The icon of the Launcher Profiles row on the main Settings page. */
++    val icon: ImageVector get() = Icons.Rounded.SwitchAccount
++
++    /** Bumped after every change, so [Page] re-reads the profiles. */
++    private val revision = mutableIntStateOf(0)
++
++    private fun refresh() { revision.intValue++ }
++
++    /** The Launcher Profiles settings page. */
++    @Composable
++    fun Page(dialogs: ComposeDialogManager, fontSize: TextUnit) {
++        val context = LocalContext.current
++        val titleFontSize = if (fontSize.isSpecified) (fontSize.value * 1.5).sp else fontSize
++        val rev = revision.intValue
++        val profiles = remember(rev) { LauncherProfiles.ensureInitialized(context) }
++        val activeId = remember(rev) { ProfileStore.activeId(context) }
++        val defaultId = remember(rev) { ProfileStore.defaultId(context) }
++        val schedulesOn = remember(rev) { ProfileStore.schedulesEnabled(context) }
++        Column(modifier = Modifier.fillMaxWidth()) {
++            Text(
++                text = stringResource(R.string.launcher_profiles_page_intro),
++                style = SettingsTheme.typography.item, color = Theme.colors.text,
++                modifier = Modifier.padding(horizontal = SettingsTheme.color.horizontalPadding, vertical = 8.dp)
++            )
++            key(rev) {
 +                SettingsComposable.SettingsSwitch(
-+                    text = stringResource(R.string.launcher_profiles_schedules),
++                    text = stringResource(R.string.launcher_profiles_schedules), fontSize = titleFontSize,
 +                    description = stringResource(R.string.launcher_profiles_schedules_desc),
-+                    defaultState = schedulesOn, horizontalPadding = 0.dp,
++                    defaultState = schedulesOn,
 +                    onCheckedChange = { on ->
-+                        close()
++                        refresh() // shows the stored value again until the unlock passes
 +                        PatcherLock.guard(dialogs) {
 +                            ProfileStore.setSchedulesEnabled(context, on)
-+                            showList(dialogs)
-+                        }
-+                    }
-+                )
-+                profiles.forEach { p ->
-+                    SettingsComposable.SettingsHomeItem(
-+                        title = p.name,
-+                        description = status(context, p, p.id == activeId, p.id == defaultId),
-+                        imageVector = if (p.id == activeId) Icons.Rounded.RadioButtonChecked else Icons.Rounded.RadioButtonUnchecked,
-+                        horizontalPadding = 0.dp, verticalPadding = 8.dp, focusVerticalPadding = 16.dp,
-+                        onClick = { close(); showProfile(dialogs, p.id) }
-+                    )
-+                }
-+                SettingsComposable.SettingsHomeItem(
-+                    title = stringResource(R.string.launcher_profiles_new),
-+                    description = stringResource(R.string.launcher_profiles_new_desc),
-+                    imageVector = Icons.Filled.Add,
-+                    horizontalPadding = 0.dp, verticalPadding = 8.dp, focusVerticalPadding = 16.dp,
-+                    onClick = {
-+                        close()
-+                        askName(dialogs, context.getString(R.string.launcher_profiles_new_title), "") { name ->
-+                            LauncherProfiles.add(context, name)
-+                            showList(dialogs)
++                            refresh()
 +                        }
 +                    }
 +                )
 +            }
++            profiles.forEach { p ->
++                SettingsComposable.SettingsHomeItem(
++                    title = p.name,
++                    description = status(context, p, p.id == activeId, p.id == defaultId),
++                    imageVector = if (p.id == activeId) Icons.Rounded.RadioButtonChecked else Icons.Rounded.RadioButtonUnchecked,
++                    titleFontSize = titleFontSize,
++                    onClick = { showProfile(dialogs, p.id) }
++                )
++            }
++            SettingsComposable.SettingsHomeItem(
++                title = stringResource(R.string.launcher_profiles_new),
++                description = stringResource(R.string.launcher_profiles_new_desc),
++                imageVector = Icons.Filled.Add,
++                titleFontSize = titleFontSize,
++                onClick = {
++                    askName(dialogs, context.getString(R.string.launcher_profiles_new_title), "") { name ->
++                        LauncherProfiles.add(context, name)
++                        refresh()
++                    }
++                }
++            )
 +        }
 +    }
 +
 +    private fun showProfile(dialogs: ComposeDialogManager, id: String) {
 +        val context = dialogs.activity
-+        val p = ProfileStore.load(context).firstOrNull { it.id == id } ?: return showList(dialogs)
++        val p = ProfileStore.load(context).firstOrNull { it.id == id } ?: return refresh()
 +        val isActive = ProfileStore.activeId(context) == id
 +        val isDefault = ProfileStore.defaultId(context) == id
 +        LockHost(dialogs).show { close ->
@@ -677,7 +818,7 @@ index 0000000..81213e1
 +                    close()
 +                    PatcherLock.guard(dialogs) {
 +                        LauncherProfiles.switchByHand(dialogs.activity, id)
-+                        showList(dialogs)
++                        refresh()
 +                    }
 +                }
 +                Item(stringResource(R.string.launcher_profiles_rename), p.name) {
@@ -685,17 +826,14 @@ index 0000000..81213e1
 +                    PatcherLock.guard(dialogs) {
 +                        askName(dialogs, context.getString(R.string.launcher_profiles_rename), p.name) { name ->
 +                            LauncherProfiles.rename(context, id, name)
++                            refresh()
 +                            showProfile(dialogs, id)
 +                        }
 +                    }
 +                }
-+                Item(stringResource(R.string.launcher_profiles_drawer),
-+                    stringResource(if (p.drawerEnabled) R.string.launcher_profiles_drawer_on else R.string.launcher_profiles_drawer_off)) {
++                Item(stringResource(R.string.launcher_profiles_locks), locksSummary(context, LauncherProfiles.lockIds(context, id))) {
 +                    close()
-+                    PatcherLock.guard(dialogs) {
-+                        LauncherProfiles.setDrawerEnabled(context, id, !p.drawerEnabled)
-+                        showProfile(dialogs, id)
-+                    }
++                    PatcherLock.guard(dialogs) { showLocks(dialogs, id) }
 +                }
 +                Item(stringResource(R.string.launcher_profiles_schedule), rulesSummary(context, p, isDefault)) {
 +                    close(); showRules(dialogs, id)
@@ -705,6 +843,7 @@ index 0000000..81213e1
 +                        close()
 +                        PatcherLock.guard(dialogs) {
 +                            LauncherProfiles.makeDefault(context, id)
++                            refresh()
 +                            showProfile(dialogs, id)
 +                        }
 +                    }
@@ -714,8 +853,51 @@ index 0000000..81213e1
 +                    }
 +                }
 +            }
-+            BackRow { close(); showList(dialogs) }
++            BackRow { close() }
 +        }
++    }
++
++    /**
++     * Which unlocks this profile's drawer lock needs. Each unlock is set up once and shared by
++     * every profile; one this profile newly ticks is set up (or confirmed) first.
++     */
++    private fun showLocks(dialogs: ComposeDialogManager, id: String) {
++        val context = dialogs.activity
++        val p = ProfileStore.load(context).firstOrNull { it.id == id } ?: return refresh()
++        val host = LockHost(dialogs)
++        val current = LauncherProfiles.lockIds(context, id)
++        val methods = PatcherLock.METHODS
++        host.show { close ->
++            LockMultiChoiceSheet(
++                title = context.getString(R.string.launcher_profiles_locks_title, p.name),
++                note = context.getString(R.string.launcher_profiles_locks_note),
++                manyWarning = context.getString(R.string.app_drawer_lock_many_warning),
++                options = methods.map { LockChoice(context.getString(it.titleRes), context.getString(it.descRes)) },
++                initiallyChecked = methods.indices.filter { methods[it].id in current }.toSet(),
++                onSave = { picked ->
++                    close()
++                    val chosen = methods.filterIndexed { i, _ -> i in picked }
++                    setUpInOrder(host, chosen.filter { it.id !in current }, 0) { ok ->
++                        if (ok) LauncherProfiles.setLockIds(context, id, chosen.map { it.id })
++                        refresh()
++                        showProfile(dialogs, id)
++                    }
++                },
++                close = close
++            )
++        }
++    }
++
++    /** Runs each method's setup one after another; stops if one is cancelled. */
++    private fun setUpInOrder(host: LockHost, ms: List<LockMethod>, index: Int, onDone: (Boolean) -> Unit) {
++        if (index >= ms.size) { onDone(true); return }
++        ms[index].setup(host) { ok -> if (ok) setUpInOrder(host, ms, index + 1, onDone) else onDone(false) }
++    }
++
++    private fun locksSummary(context: Context, ids: List<String>): String {
++        val ms = PatcherLock.METHODS.filter { it.id in ids }
++        return if (ms.isEmpty()) context.getString(R.string.launcher_profiles_locks_none)
++            else ms.joinToString(" + ") { context.getString(it.titleRes) }
 +    }
 +
 +    private fun confirmDelete(dialogs: ComposeDialogManager, p: LauncherProfile) {
@@ -727,7 +909,7 @@ index 0000000..81213e1
 +                confirmText = context.getString(R.string.launcher_profiles_delete),
 +                onConfirm = {
 +                    LauncherProfiles.delete(dialogs.activity, p.id)
-+                    showList(dialogs)
++                    refresh()
 +                },
 +                close = close
 +            )
@@ -736,7 +918,7 @@ index 0000000..81213e1
 +
 +    private fun showRules(dialogs: ComposeDialogManager, id: String) {
 +        val context = dialogs.activity
-+        val p = ProfileStore.load(context).firstOrNull { it.id == id } ?: return showList(dialogs)
++        val p = ProfileStore.load(context).firstOrNull { it.id == id } ?: return refresh()
 +        LockHost(dialogs).show { close ->
 +            SheetTitle(context.getString(R.string.launcher_profiles_rules_title, p.name))
 +            Body(stringResource(R.string.launcher_profiles_rules_desc))
@@ -758,7 +940,7 @@ index 0000000..81213e1
 +    /** [index] null = a new rule. */
 +    private fun showRuleEditor(dialogs: ComposeDialogManager, id: String, index: Int?) {
 +        val context = dialogs.activity
-+        val p = ProfileStore.load(context).firstOrNull { it.id == id } ?: return showList(dialogs)
++        val p = ProfileStore.load(context).firstOrNull { it.id == id } ?: return refresh()
 +        val original = index?.let { p.rules.getOrNull(it) } ?: ProfileRule.NEW
 +        LockHost(dialogs).show { close ->
 +            var days by remember { mutableStateOf(original.days) }
@@ -769,6 +951,7 @@ index 0000000..81213e1
 +                close()
 +                PatcherLock.guard(dialogs) {
 +                    LauncherProfiles.setRules(context, id, rules)
++                    refresh()
 +                    showRules(dialogs, id)
 +                }
 +            }
@@ -808,6 +991,7 @@ index 0000000..81213e1
 +        val parts = mutableListOf<String>()
 +        if (active) parts += context.getString(R.string.launcher_profiles_active)
 +        if (isDefault) parts += context.getString(R.string.launcher_profiles_default)
++        parts += context.getString(R.string.launcher_profiles_locks_short, locksSummary(context, LauncherProfiles.lockIds(context, p.id)))
 +        parts += rulesSummary(context, p, isDefault)
 +        return parts.joinToString(" · ")
 +    }
@@ -966,15 +1150,16 @@ index 0000000..2a7ed08
 +}
 diff --git a/app/src/main/res/values/strings_launcher_profiles.xml b/app/src/main/res/values/strings_launcher_profiles.xml
 new file mode 100644
-index 0000000..4db7d58
+index 0000000..8ad0464
 --- /dev/null
 +++ b/app/src/main/res/values/strings_launcher_profiles.xml
-@@ -0,0 +1,48 @@
+@@ -0,0 +1,51 @@
 +<?xml version="1.0" encoding="utf-8"?>
 +<!-- inkOS-Patcher: launcher-profiles patch. Kept out of strings.xml so upstream edits never conflict. -->
 +<resources>
 +    <string name="launcher_profiles_title">Launcher Profiles ✦</string>
-+    <string name="desc_launcher_profiles">Saved setups (look, Home apps, hidden apps, App Drawer on/off) that switch by day and time</string>
++    <string name="desc_launcher_profiles">Saved setups of every setting, with their own App Drawer locks, that switch by day and time</string>
++    <string name="launcher_profiles_page_intro">A profile keeps every inkOS setting: look, Home apps, hidden apps, gestures, App Drawer on/off and its locks. Leaving a profile saves your changes into it. How each unlock is set up (password, QR code, sentence, ...) is shared by all profiles.</string>
 +    <string name="launcher_profiles_dialog_title">Launcher Profiles</string>
 +    <string name="launcher_profiles_default_name">Default</string>
 +
@@ -992,9 +1177,11 @@ index 0000000..4db7d58
 +    <string name="launcher_profiles_switch">Switch to this profile</string>
 +    <string name="launcher_profiles_switch_desc">Your current setup is saved into the active profile first. With schedules on, this lasts until the schedule next changes.</string>
 +    <string name="launcher_profiles_rename">Rename</string>
-+    <string name="launcher_profiles_drawer">App Drawer</string>
-+    <string name="launcher_profiles_drawer_on">On in this profile</string>
-+    <string name="launcher_profiles_drawer_off">Off in this profile</string>
++    <string name="launcher_profiles_locks">Locks</string>
++    <string name="launcher_profiles_locks_none">None</string>
++    <string name="launcher_profiles_locks_short">Locks: %1$s</string>
++    <string name="launcher_profiles_locks_title">Locks for %1$s</string>
++    <string name="launcher_profiles_locks_note">The unlocks this profile needs while its App Drawer is off. None ticked = no lock. Each unlock is set up once and shared by all profiles; a newly ticked one is set up (or kept) first.</string>
 +    <string name="launcher_profiles_schedule">Schedule</string>
 +    <string name="launcher_profiles_make_default">Make default</string>
 +    <string name="launcher_profiles_make_default_desc">Used whenever no rule of any profile applies</string>

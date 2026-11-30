@@ -38,7 +38,7 @@ Builds [inkOS](https://github.com/gezimos/inkOS) releases with nine extra patche
 
   While the drawer is Off and locked, the same unlock is needed to change the lock, **Restore Data**, **Clear All Data**, open **Hidden Apps**, switch **Search Hidden Apps**, or change launcher profiles. Not covered: clearing inkOS's data from Android's own settings, or changing the phone's clock.
 
-- **Launcher profiles: a different launcher for different times.** Settings → Advanced → **Launcher Profiles ✦**. A profile saves the look and layout (everything a theme export holds, plus the patcher's look settings), the Home apps, the hidden apps, and whether the App Drawer is on. The first time you open it, your current setup becomes **Default**.
+- **Launcher profiles: a different launcher for different times.** **Launcher Profiles ✦** is its own page, the first row in Settings (also linked from Settings → Advanced). A profile saves **every** inkOS setting: look, layout, Home apps, hidden apps, gestures, App Drawer on/off, and which locks it needs. Only device state is shared: setup progress, caches, the Android widget you added, and how each unlock is set up (one password, one QR code, ... for all profiles). The first time you open it, your current setup becomes **Default**.
 
   | Part | How it works |
   | --- | --- |
@@ -46,10 +46,11 @@ Builds [inkOS](https://github.com/gezimos/inkOS) releases with nine extra patche
   | Default | Used whenever no time of any profile applies. When times of two profiles overlap, the one higher in the list wins. |
   | Schedules switch | Off: profiles never switch by themselves. |
   | Switch by hand | Lasts until the schedule next changes. |
-  | Your edits | Leaving a profile saves its current look, Home apps and hidden apps into it. The App Drawer on/off is set in the profile itself, so unlocking the drawer once does not change the profile. |
-  | Lock | While the drawer is off and locked, switching by hand and every change in Launcher Profiles need the unlock. Scheduled switches never do. |
+  | Your edits | Leaving a profile saves all its current settings into it, App Drawer on/off included. |
+  | Locks | Each profile ticks which unlocks its App Drawer lock needs (Password, Timed wait, Type a sentence, Math, QR/Barcode; none = no lock). The list shows each profile's locks. A newly ticked unlock is set up (or kept) first; the setup itself is shared. |
+  | While locked | While the drawer is off and locked, switching by hand and every change in Launcher Profiles need the unlock. Scheduled switches never do. |
 
-  The schedule is checked while Home is showing (when you return Home, every minute, and when the clock changes). A switch that changes the look restarts Home once, like a theme import.
+  The schedule is checked while Home is showing (when you return Home, every minute, and when the clock changes). A switch that changes more than the Home apps and hidden apps restarts Home once, like a theme import. Profiles from older versions keep working: switching to one leaves the settings it never saved as they are, and leaving it saves everything.
 
 - **Hide until search: the app drawer stays empty until you search.** A new setting, Settings → App Drawer → Search → **Show Apps ✦** (under Show Search Bar), picks when the drawer lists apps:
 
@@ -170,10 +171,10 @@ Sits on app-drawer-toggle (doc/adr/0002).
 
 Sits on app-drawer-toggle (doc/adr/0002).
 
-- **New folder `ui/profiles/`.** `LauncherProfile.kt` (profiles, rules and their storage in the separate prefs file `inkos_patcher_profiles`), `ProfileSchedule.kt` (which profile a moment belongs to, no Android code), `LauncherProfiles.kt` (save, load, switch, the Home schedule check), `LauncherProfilesScreens.kt` (the sheets).
+- **New folder `ui/profiles/`.** `LauncherProfile.kt` (profiles, rules and their storage in the separate prefs file `inkos_patcher_profiles`), `ProfileSchedule.kt` (which profile a moment belongs to, no Android code), `LauncherProfiles.kt` (save, load, switch, the Home schedule check), `LauncherProfilesScreens.kt` (the page and its sheets).
 - **New file `res/values/strings_launcher_profiles.xml`.** The strings.
 - **`HomeFragment.kt`.** One line starts the schedule check while Home is showing.
-- **`SettingsFragment.kt`, `EditModeHelper.kt`.** The Launcher Profiles row, and the lock check on Hidden Apps and Search Hidden Apps.
+- **`SettingsFragment.kt`, `EditModeHelper.kt`.** The Launcher Profiles page (one route, its title, the first row on the main page, the Advanced row), and the lock check on Hidden Apps and Search Hidden Apps.
 - **`ComposeDialogManager.kt`.** Clear All Data also clears the profiles.
 
 ### What the hide-until-search patch changes
