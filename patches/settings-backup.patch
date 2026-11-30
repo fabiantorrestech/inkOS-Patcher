@@ -1,4 +1,4 @@
-From 3407f069b64152dd6b3b0bdaab9d94bdaaaca4f6 Mon Sep 17 00:00:00 2001
+From e9a0a0136ddc463986fd279c4e4f1dff2e74aeda Mon Sep 17 00:00:00 2001
 From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
 Date: Fri, 20 Nov 2026 20:44:34 +0000
 Subject: [PATCH] Backup: keep patcher settings in a vanilla-safe section
@@ -29,17 +29,17 @@ it replaces the current profiles.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01AeXNKn1J4RMNctKNJG3DJC
 ---
- .../gezimos/inkos/data/PatcherBackup.kt       | 220 ++++++++++++++++++
+ .../gezimos/inkos/data/PatcherBackup.kt       | 217 ++++++++++++++++++
  .../com/github/gezimos/inkos/data/Prefs.kt    |   5 +-
- 2 files changed, 224 insertions(+), 1 deletion(-)
+ 2 files changed, 221 insertions(+), 1 deletion(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/data/PatcherBackup.kt
 
 diff --git a/app/src/main/java/com/github/gezimos/inkos/data/PatcherBackup.kt b/app/src/main/java/com/github/gezimos/inkos/data/PatcherBackup.kt
 new file mode 100644
-index 0000000..2fb5757
+index 0000000..20f720a
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/data/PatcherBackup.kt
-@@ -0,0 +1,220 @@
+@@ -0,0 +1,217 @@
 +package com.github.gezimos.inkos.data
 +
 +import android.content.Context
@@ -91,8 +91,6 @@ index 0000000..2fb5757
 +        "PAGE_INDICATOR_STYLE" to Type.INT,
 +        "PAGE_INDICATOR_FADED_OPACITY" to Type.INT,
 +        "PAGE_INDICATOR_FADE_STYLE" to Type.INT,
-+        "PAGE_INDICATOR_SHOW_ON" to Type.INT,
-+        "PAGE_INDICATOR_TOUCH_AREA" to Type.INT,
 +        "ANDROID_WIDGET_FADE_MODE" to Type.INT,          // widget-fade
 +        "ANDROID_WIDGET_FADED_OPACITY" to Type.INT,
 +        "ANDROID_WIDGET_LIT_SECONDS" to Type.INT,
@@ -124,7 +122,6 @@ index 0000000..2fb5757
 +        "APP_DRAWER_REVEAL_MODE",
 +        "PAGE_INDICATOR_SIDE", "PAGE_INDICATOR_AUTO_HIDE", "PAGE_INDICATOR_OPACITY",
 +        "PAGE_INDICATOR_STYLE", "PAGE_INDICATOR_FADED_OPACITY", "PAGE_INDICATOR_FADE_STYLE",
-+        "PAGE_INDICATOR_SHOW_ON", "PAGE_INDICATOR_TOUCH_AREA",
 +        "ANDROID_WIDGET_FADE_MODE", "ANDROID_WIDGET_FADED_OPACITY", "ANDROID_WIDGET_LIT_SECONDS",
 +        "ANDROID_WIDGET_TOUCH_AREA", "ANDROID_WIDGET_FADE_STYLE",
 +        HOME_PAGE_SIZES

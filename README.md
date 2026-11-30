@@ -59,16 +59,14 @@ Builds [inkOS](https://github.com/gezimos/inkOS) releases with eight extra patch
   | While typing | once the search box has text, filtering as you type |
   | **After Search key** (default) | only after you type and press Search on the keyboard |
 
-- **Page indicator options: more control over the home page dots.** Eight new rows in Settings → Home, indented under **Enable Page Indicator**:
+- **Page indicator options: more control over the home page dots.** Six new rows in Settings → Home, indented under **Enable Page Indicator**:
 
   | Setting | Choices |
   | --- | --- |
   | Side ✦ | **Auto** (stock: opposite the apps), Left, Right. Left and Right sit in the side margin, so they never cover an app name. |
-  | Auto-hide ✦ | **Off**, 1s, 2s, 5s, 10s. That long after the dots last showed, they fade out. |
+  | Auto-hide ✦ | **Off**, 1s, 2s, 5s, 10s. That long after the page changes, the dots fade out; they fade back in on the next swipe. |
   | &nbsp;&nbsp;Fades To ✦ | **Nothing** (0%) or 10–90%: how visible the dots stay after auto-hide |
   | &nbsp;&nbsp;Fade ✦ | **Smooth** (fades) or Instant (switches on/off at once) |
-  | &nbsp;&nbsp;Show On ✦ | **Page change**, Tap, Page or tap, or Tap toggle: what brings the dots back. Tap = touch the dots (or their Touch Area) to light them for the Auto-hide time; holding keeps them lit until you let go. **Tap toggle** = tap once to fade them in, tap again to fade them out (no timer). A swipe that starts there still changes page and doesn't toggle. |
-  | &nbsp;&nbsp;&nbsp;&nbsp;Touch Area ✦ | Dots only, or +8 to +48 dp (**+16 dp**): extra room above and below the dots and out to the screen edge that also counts as a tap. It never grows toward the apps. |
   | Opacity ✦ | 10–**100%** for the whole indicator |
   | Style ✦ | **Classic** (stock), Pill (small dimmed dots, the current page as a long pill, on a light backing) |
 
@@ -81,15 +79,15 @@ Builds [inkOS](https://github.com/gezimos/inkOS) releases with eight extra patch
   | Setting | Choices |
   | --- | --- |
   | Fade When Idle ✦ | **Off** (stock), Timed, Toggle |
-  | &nbsp;&nbsp;Fades To ✦ | Nothing or 10–90% (**20%**): how visible it is while faded |
-  | &nbsp;&nbsp;Stays Lit ✦ | Timed only: 5s, **10s**, 30s, 1 min, 5 min |
+  | &nbsp;&nbsp;Fades To ✦ | Nothing, 10–90% in steps of 10 (**40%**), or **Custom…** (type any 0–100%): how visible it is while faded |
+  | &nbsp;&nbsp;Stays Lit ✦ | 5s, 10s, **30s**, 1 min, 5 min, 10 min, 30 min: how long it stays lit after a tap or use (Toggle: how long until it fades by itself) |
   | &nbsp;&nbsp;Touch Area ✦ | Widget only, or +8 to +48 dp (**+16 dp**): room left, right and below the widget that also counts as a tap. Never above it, where the apps are. |
   | &nbsp;&nbsp;Fade ✦ | **Smooth** or Instant (for e-ink) |
 
   | Mode | How it works |
   | --- | --- |
   | Timed | Tap the faded widget (or its Touch Area) and it lights up for the Stays Lit time. Using the lit widget restarts that time. The time keeps counting while you are in an app: come back in time and it is still lit, come back later and it is faded. |
-  | Toggle | Tap the faded widget (or its Touch Area) to light it; it stays lit. Tap the Touch Area to fade it again (taps on the lit widget go to the widget). Toggle always has at least +8 dp of Touch Area. |
+  | Toggle | Tap the faded widget (or its Touch Area) to light it. Tap the Touch Area to fade it again (taps on the lit widget go to the widget). If you forget, it fades by itself once unused for the Stays Lit time. Toggle always has at least +8 dp of Touch Area. |
 
   The first tap on a faded widget only lights it up, so you never press a widget button by accident. Swipes that start on it still work. Edit mode always shows it fully.
 
@@ -190,11 +188,11 @@ Behavior details:
 
 ### What the page-indicator-options patch changes
 
-- **New file `ui/PageIndicatorOptions.kt`.** The eight settings, the placement and auto-hide fade logic, the tap/touch area, `PageIndicatorReveal` (when the dots last showed, on the clock, for the whole app), the settings-row indent helper, and the Pill dots.
+- **New file `ui/PageIndicatorOptions.kt`.** The six settings, the placement and auto-hide fade logic, `PageIndicatorReveal` (when the page last changed, on the clock, for the whole app), the settings-row indent helper, and the Pill dots.
 - **New file `res/values/strings_page_indicator.xml`.** The settings' strings.
 - **`HomeUI.kt`.** The page indicator call now goes through `PatchedPageIndicator` (one import, one call).
-- **`Prefs.kt` and `SettingsFragment.kt`.** Eight stored settings (`PAGE_INDICATOR_SIDE`, `_AUTO_HIDE`, `_FADED_OPACITY`, `_FADE_STYLE`, `_SHOW_ON`, `_TOUCH_AREA`, `_OPACITY`, `_STYLE`) and eight rows under Enable Page Indicator, greyed out while it's off.
-- **`MainViewModel.kt`.** One line each in next/previous page: a page change shows the dots (Show On = Page change).
+- **`Prefs.kt` and `SettingsFragment.kt`.** Six stored settings (`PAGE_INDICATOR_SIDE`, `_AUTO_HIDE`, `_FADED_OPACITY`, `_FADE_STYLE`, `_OPACITY`, `_STYLE`) and six rows under Enable Page Indicator, greyed out while it's off.
+- **`MainViewModel.kt`.** One line each in next/previous page: a page change shows the dots.
 
 Only the page indicator beside the home apps changes. The bottom "Page Dots" widget keeps the stock look.
 

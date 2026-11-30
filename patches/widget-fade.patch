@@ -1,4 +1,4 @@
-From b1d32cada3ad18b876ff560d5a18710321a775e6 Mon Sep 17 00:00:00 2001
+From 9281e17909dcfc5dc08fb6dd4ef6eea3b6915b7c Mon Sep 17 00:00:00 2001
 From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 15:16:03 +0000
 Subject: [PATCH] Home: Android widget fades when idle, tap or Touch Area
@@ -11,16 +11,19 @@ Adds "Fade When Idle ✦" under the Android widget's settings in
 Settings > Home (shown when the bottom widget is an Android widget):
 - Off (default, vanilla), Timed or Toggle.
 - Timed: the widget sits faded; a tap on it or its Touch Area lights it
-  for "Stays Lit" (5 s, 10 s, 30 s, 1 min, 5 min). Using the lit widget
-  restarts the time. The time runs on the clock for the whole app
-  process, so it keeps counting while another app is open.
-- Toggle: a tap on the faded widget or its Touch Area lights it and it
-  stays lit; a tap on the Touch Area fades it again.
+  for "Stays Lit" (5 s, 10 s, 30 s, 1 min, 5 min, 10 min, 30 min;
+  default 30 s). Using the lit widget restarts the time. The time runs
+  on the clock for the whole app process, so it keeps counting while
+  another app is open.
+- Toggle: a tap on the faded widget or its Touch Area lights it; a tap
+  on the Touch Area fades it again. Forgotten, it fades by itself once
+  unused for the Stays Lit time.
 - The first tap on a faded widget only lights it up; it never presses a
   button inside the widget.
-- Fades To: Nothing or 10-90% (default 20%). Touch Area: room left, right
-  and below the widget (0-48 dp, default 16; Toggle uses at least 8),
-  never above it where the apps are. Fade: Smooth or Instant (e-ink).
+- Fades To: Nothing or 10-90% in steps of 10, or Custom (any 0-100%
+  typed in); default 40%. Touch Area: room left, right and below the
+  widget (0-48 dp, default 16; Toggle uses at least 8), never above it
+  where the apps are. Fade: Smooth or Instant (e-ink).
 - Returning Home or a rebuilt Home never lights it up by itself.
 Touches are watched, not consumed, so swipes that start on the widget
 area still work. Edit mode and the empty "Tap to choose widget" box are
@@ -32,10 +35,10 @@ call and SettingsFragment makes one call for the rows.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  .../gezimos/inkos/ui/SettingsFragment.kt      |   1 +
- .../com/github/gezimos/inkos/ui/WidgetFade.kt | 416 ++++++++++++++++++
+ .../com/github/gezimos/inkos/ui/WidgetFade.kt | 477 ++++++++++++++++++
  .../github/gezimos/inkos/ui/compose/HomeUI.kt |   8 +
- .../main/res/values/strings_widget_fade.xml   |  31 ++
- 4 files changed, 456 insertions(+)
+ .../main/res/values/strings_widget_fade.xml   |  35 ++
+ 4 files changed, 521 insertions(+)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/WidgetFade.kt
  create mode 100644 app/src/main/res/values/strings_widget_fade.xml
 
@@ -53,10 +56,10 @@ index 730e996..ea2078b 100644
                          title = stringResource(R.string.remove_android_widget), option = "", fontSize = titleFontSize,
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/WidgetFade.kt b/app/src/main/java/com/github/gezimos/inkos/ui/WidgetFade.kt
 new file mode 100644
-index 0000000..4872f60
+index 0000000..797300f
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/WidgetFade.kt
-@@ -0,0 +1,416 @@
+@@ -0,0 +1,477 @@
 +package com.github.gezimos.inkos.ui
 +
 +// inkOS-Patcher: widget-fade patch.
@@ -64,8 +67,10 @@ index 0000000..4872f60
 +//   - Timed: the widget sits faded. A tap on it (or on its Touch Area) lights it up for the
 +//     "Stays Lit" time; using the lit widget restarts that time. The first tap on a faded widget
 +//     only lights it up, it never presses a button inside the widget.
-+//   - Toggle: a tap on the faded widget or its Touch Area lights it up and it stays lit; a tap on
-+//     the Touch Area fades it again (taps on the lit widget itself go to the widget).
++//   - Toggle: a tap on the faded widget or its Touch Area lights it up; a tap on the Touch Area
++//     fades it again (taps on the lit widget itself go to the widget). Forgotten, it fades by
++//     itself once it has gone unused for the "Stays Lit" time.
++//   - Fades To: 0-90% in steps of 10, or a custom 0-100%.
 +//   - Touch Area: room left, right and below the widget that also counts as a tap. Never above
 +//     it, where the home apps are.
 +// Lit / faded state lives in [WidgetFade] for the whole app process, on the
@@ -75,6 +80,9 @@ index 0000000..4872f60
 +// call that draws the rows under the Android widget settings).
 +
 +import android.content.SharedPreferences
++import android.os.Handler
++import android.os.Looper
++import android.widget.Toast
 +import android.os.SystemClock
 +import android.view.ViewTreeObserver
 +import androidx.compose.animation.core.Animatable
@@ -114,6 +122,7 @@ index 0000000..4872f60
 +import com.github.gezimos.inkos.style.scaled
 +import com.github.gezimos.inkos.ui.compose.SettingsComposable
 +import com.github.gezimos.inkos.ui.dialogs.ComposeDialogManager
++import com.github.gezimos.inkos.ui.dialogs.SingleChoiceSheet
 +import kotlinx.coroutines.delay
 +import kotlin.math.roundToInt
 +
@@ -132,13 +141,16 @@ index 0000000..4872f60
 +
 +    /** Faded widget opacity in percent; 0 = invisible (it still answers taps). */
 +    const val FADED_MIN = 0
-+    const val FADED_MAX = 90
-+    const val FADED_STEP = 10
-+    const val FADED_DEFAULT = 20
++    const val FADED_MAX = 100
++    const val FADED_DEFAULT = 40
++    /** The quick choices; anything else in [FADED_MIN]..[FADED_MAX] is "Custom". */
++    val FADED_PRESETS = (0..90 step 10).toList()
++    /** Marks the "Custom..." row in the Fades To list. */
++    const val FADED_CUSTOM = -1
 +
-+    /** "Stays Lit" choices in seconds. */
-+    val LIT_SECONDS = listOf(5, 10, 30, 60, 300)
-+    const val LIT_DEFAULT = 10
++    /** "Stays Lit" choices in seconds: Timed's lit time, and Toggle's fade-by-itself time. */
++    val LIT_SECONDS = listOf(5, 10, 30, 60, 300, 600, 1800)
++    const val LIT_DEFAULT = 30
 +
 +    /** Touch Area in dp. Toggle needs some, or a lit widget could never be faded again. */
 +    const val TOUCH_MIN = 0
@@ -172,6 +184,7 @@ index 0000000..4872f60
 +    private val toggledOn = mutableStateOf(false)
 +    private val toggledAt = mutableLongStateOf(NEVER)
 +
++    /** Last tap or use of the widget: starts Timed's lit time and restarts Toggle's. */
 +    val lastTapAt: Long get() = tapAt.longValue
 +    val isToggledOn: Boolean get() = toggledOn.value
 +    val lastToggleAt: Long get() = toggledAt.longValue
@@ -179,7 +192,6 @@ index 0000000..4872f60
 +    fun tapped() { tapAt.longValue = SystemClock.elapsedRealtime() }
 +
 +    fun setToggled(on: Boolean) {
-+        if (toggledOn.value == on) return
 +        toggledOn.value = on
 +        toggledAt.longValue = SystemClock.elapsedRealtime()
 +    }
@@ -199,7 +211,7 @@ index 0000000..4872f60
 +            mode = sp.getInt(WidgetFade.KEY_MODE, WidgetFade.MODE_OFF).coerceIn(0, WidgetFade.MODE_COUNT - 1),
 +            fadedOpacity = sp.getInt(WidgetFade.KEY_FADED_OPACITY, WidgetFade.FADED_DEFAULT)
 +                .coerceIn(WidgetFade.FADED_MIN, WidgetFade.FADED_MAX),
-+            litSeconds = sp.getInt(WidgetFade.KEY_LIT_SECONDS, WidgetFade.LIT_DEFAULT).coerceIn(1, 3600),
++            litSeconds = sp.getInt(WidgetFade.KEY_LIT_SECONDS, WidgetFade.LIT_DEFAULT).coerceIn(1, 24 * 3600),
 +            touchArea = sp.getInt(WidgetFade.KEY_TOUCH_AREA, WidgetFade.TOUCH_DEFAULT)
 +                .coerceIn(WidgetFade.TOUCH_MIN, WidgetFade.TOUCH_MAX),
 +            fadeStyle = sp.getInt(WidgetFade.KEY_FADE_STYLE, WidgetFade.FADE_SMOOTH)
@@ -246,12 +258,15 @@ index 0000000..4872f60
 +    val fadedAlpha = settings.fadedOpacity / 100f
 +    val litMs = settings.litSeconds * 1000L
 +    val instant = settings.fadeStyle == WidgetFade.FADE_INSTANT
-+    val changedAt = if (toggleMode) WidgetFade.lastToggleAt else WidgetFade.lastTapAt
++    val toggledAt = WidgetFade.lastToggleAt
++    val usedAt = WidgetFade.lastTapAt
 +    val toggledOn = WidgetFade.isToggledOn
++    val changedAt = if (toggleMode) maxOf(toggledAt, usedAt) else usedAt
 +
 +    fun remainingMs(): Long = when {
 +        !on -> Long.MAX_VALUE
-+        toggleMode -> if (toggledOn) Long.MAX_VALUE else -1L
++        // Toggle: lit until the Touch Area is tapped, or until unused for the Stays Lit time.
++        toggleMode -> if (toggledOn) changedAt + litMs - SystemClock.elapsedRealtime() else -1L
 +        else -> changedAt + litMs - SystemClock.elapsedRealtime()
 +    }
 +
@@ -261,6 +276,8 @@ index 0000000..4872f60
 +    LaunchedEffect(on, changedAt, toggledOn, settings, focusGainCount) {
 +        val remaining = remainingMs()
 +        lit = remaining > 0
++        // Toggle ran out while Home was away: switch it off, so the next tap turns it on.
++        if (on && toggleMode && toggledOn && !lit) WidgetFade.setToggled(false)
 +        val target = if (lit) 1f else fadedAlpha
 +        // Only a tap happening right now fades; returning Home or a settings change just puts
 +        // the widget where it should be.
@@ -271,6 +288,7 @@ index 0000000..4872f60
 +            lit = false
 +            if (instant) alpha.snapTo(fadedAlpha)
 +            else alpha.animateTo(fadedAlpha, tween(WidgetFade.FADE_OUT_MS))
++            if (toggleMode) WidgetFade.setToggled(false)
 +        }
 +    }
 +
@@ -280,7 +298,7 @@ index 0000000..4872f60
 +        else -> settings.touchArea
 +    }
 +    val onAreaTap: () -> Unit = {
-+        if (toggleMode) WidgetFade.setToggled(!WidgetFade.isToggledOn) else WidgetFade.tapped()
++        if (toggleMode) WidgetFade.setToggled(!lit) else WidgetFade.tapped()
 +    }
 +    val onFadedWidgetTap: () -> Unit = {
 +        if (toggleMode) WidgetFade.setToggled(true) else WidgetFade.tapped()
@@ -294,36 +312,44 @@ index 0000000..4872f60
 +        val widgetHPx = with(density) { widgetHeight.dp.roundToPx() }
 +        val touchPx = with(density) { touchAreaDp.dp.roundToPx() }
 +
-+        // Touch Area, drawn under the widget so taps on a lit widget still reach the widget.
-+        // Grows left, right and down only.
-+        if (on && touchPx > 0) {
-+            Box(
-+                modifier = Modifier
-+                    .overlayRect(startPx - touchPx, 0, widgetWPx + 2 * touchPx, widgetHPx + touchPx)
-+                    .pointerInput(toggleMode) { onTap(onAreaTap) }
-+            )
-+        }
-+
 +        Box(
 +            modifier = Modifier
 +                .fillMaxWidth()
-+                .graphicsLayer { this.alpha = if (on) alpha.value else 1f }
-+                // Timed: using the lit widget keeps it lit. Only watches, never consumes.
++                // Using the lit widget keeps it lit (Timed) or restarts the fade-by-itself time
++                // (Toggle). Watched from here, the parent of the widget and the Touch Area, and
++                // counted only inside the widget's own box; nothing is consumed.
 +                .then(
-+                    if (on && lit && !toggleMode) Modifier.pointerInput(Unit) { keepLitWhileUsed() }
-+                    else Modifier
++                    if (on && lit) Modifier.pointerInput(startPx, widgetWPx, widgetHPx) {
++                        keepLitWhileUsed(startPx, widgetWPx, widgetHPx)
++                    } else Modifier
 +                )
 +        ) {
-+            content()
-+        }
++            // Touch Area, drawn under the widget so taps on a lit widget still reach the widget.
++            // Grows left, right and down only.
++            if (on && touchPx > 0) {
++                Box(
++                    modifier = Modifier
++                        .overlayRect(startPx - touchPx, 0, widgetWPx + 2 * touchPx, widgetHPx + touchPx)
++                        .pointerInput(toggleMode) { onTap(onAreaTap) }
++                )
++            }
 +
-+        // Faded: the first tap only lights the widget up; it never reaches the widget's buttons.
-+        if (on && !lit) {
 +            Box(
 +                modifier = Modifier
-+                    .overlayRect(startPx, 0, widgetWPx, widgetHPx)
-+                    .pointerInput(toggleMode) { onTap(onFadedWidgetTap) }
-+            )
++                    .fillMaxWidth()
++                    .graphicsLayer { this.alpha = if (on) alpha.value else 1f }
++            ) {
++                content()
++            }
++
++            // Faded: the first tap only lights the widget up; it never reaches the widget's buttons.
++            if (on && !lit) {
++                Box(
++                    modifier = Modifier
++                        .overlayRect(startPx, 0, widgetWPx, widgetHPx)
++                        .pointerInput(toggleMode) { onTap(onFadedWidgetTap) }
++                )
++            }
 +        }
 +    }
 +}
@@ -346,10 +372,14 @@ index 0000000..4872f60
 +    }
 +}
 +
-+/** Every touch on the lit widget restarts the Stays Lit time, also when the finger lifts. */
-+private suspend fun PointerInputScope.keepLitWhileUsed() {
++/**
++ * Every touch inside the widget's box ([x], [width] x [height] px, from the top) restarts the
++ * Stays Lit time, also when the finger lifts.
++ */
++private suspend fun PointerInputScope.keepLitWhileUsed(x: Int, width: Int, height: Int) {
 +    awaitEachGesture {
-+        awaitFirstDown(requireUnconsumed = false)
++        val p = awaitFirstDown(requireUnconsumed = false).position
++        if (p.x < x || p.x >= x + width || p.y < 0 || p.y >= height) return@awaitEachGesture
 +        WidgetFade.tapped()
 +        try {
 +            waitForUpOrCancellation()
@@ -432,9 +462,43 @@ index 0000000..4872f60
 +            description = stringResource(R.string.desc_widget_fade_faded),
 +            enabled = fadeOn, fontSize = titleFontSize,
 +            onClick = {
-+                dialogs.showSliderDialog(context, context.getString(R.string.widget_fade_faded_dialog_title),
-+                    WidgetFade.FADED_MIN, WidgetFade.FADED_MAX, settings.fadedOpacity, step = WidgetFade.FADED_STEP,
-+                    valueFormatter = fadedLabel) { put(WidgetFade.KEY_FADED_OPACITY, it) }
++                // Steps of 10, or Custom: any whole percent typed in.
++                val options = WidgetFade.FADED_PRESETS + WidgetFade.FADED_CUSTOM
++                val current = settings.fadedOpacity
++                val selected = WidgetFade.FADED_PRESETS.indexOf(current).let { if (it >= 0) it else options.lastIndex }
++                val customLabel = if (current in WidgetFade.FADED_PRESETS) context.getString(R.string.widget_fade_faded_custom)
++                    else context.getString(R.string.widget_fade_faded_custom_value, current)
++                dialogs.showSheet {
++                    SingleChoiceSheet(
++                        title = context.getString(R.string.widget_fade_faded_dialog_title),
++                        options = options,
++                        selectedIndex = selected,
++                        optionLabel = { if (it == WidgetFade.FADED_CUSTOM) customLabel else fadedLabel(it) },
++                        // "Custom" opens the number box itself instead of just closing the list.
++                        nonSelectable = { it == WidgetFade.FADED_CUSTOM },
++                        onSelect = { option, _ ->
++                            if (option != WidgetFade.FADED_CUSTOM) {
++                                put(WidgetFade.KEY_FADED_OPACITY, option)
++                            } else {
++                                dialogs.dismissAll()
++                                // One sheet at a time: open the box once the list has gone.
++                                Handler(Looper.getMainLooper()).post {
++                                    dialogs.showInputDialog(context,
++                                        context.getString(R.string.widget_fade_faded_custom_title), current.toString()) { text ->
++                                        val value = text.trim().removeSuffix("%").trim().toIntOrNull()
++                                        if (value != null && value in WidgetFade.FADED_MIN..WidgetFade.FADED_MAX) {
++                                            put(WidgetFade.KEY_FADED_OPACITY, value)
++                                        } else {
++                                            Toast.makeText(context, context.getString(R.string.widget_fade_faded_custom_invalid,
++                                                WidgetFade.FADED_MIN, WidgetFade.FADED_MAX), Toast.LENGTH_SHORT).show()
++                                        }
++                                    }
++                                }
++                            }
++                        },
++                        onDismiss = { dialogs.dismissAll() }
++                    )
++                }
 +            }
 +        )
 +    }
@@ -443,7 +507,7 @@ index 0000000..4872f60
 +            title = stringResource(R.string.widget_fade_lit_title),
 +            option = litLabel(settings.litSeconds),
 +            description = stringResource(R.string.desc_widget_fade_lit),
-+            enabled = fadeOn && settings.mode == WidgetFade.MODE_TIMED, fontSize = titleFontSize,
++            enabled = fadeOn, fontSize = titleFontSize,
 +            onClick = { put(WidgetFade.KEY_LIT_SECONDS, WidgetFade.nextLitSeconds(settings.litSeconds)) }
 +        )
 +    }
@@ -501,16 +565,16 @@ index c82a0ba..00307c6 100644
                      Spacer(modifier = Modifier.height(12.dp.scaled(screenScale)))
 diff --git a/app/src/main/res/values/strings_widget_fade.xml b/app/src/main/res/values/strings_widget_fade.xml
 new file mode 100644
-index 0000000..ed35a98
+index 0000000..27e4ff5
 --- /dev/null
 +++ b/app/src/main/res/values/strings_widget_fade.xml
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,35 @@
 +<?xml version="1.0" encoding="utf-8"?>
 +<!-- inkOS-Patcher: widget-fade patch. Kept out of strings.xml so upstream edits never conflict.
 +     The trailing star marks settings added by inkOS-Patcher. Dialog titles keep the full name. -->
 +<resources>
 +    <string name="widget_fade_mode_title">Fade When Idle ✦</string>
-+    <string name="desc_widget_fade_mode">Faded until you tap it or the area around it</string>
++    <string name="desc_widget_fade_mode">Faded until you tap it or the area around it. Toggle: tap the area to fade it</string>
 +    <string name="widget_fade_mode_off">Off</string>
 +    <string name="widget_fade_mode_timed">Timed</string>
 +    <string name="widget_fade_mode_toggle">Toggle</string>
@@ -519,9 +583,13 @@ index 0000000..ed35a98
 +    <string name="widget_fade_faded_dialog_title">Widget Fades To</string>
 +    <string name="desc_widget_fade_faded">How visible it stays while faded</string>
 +    <string name="widget_fade_faded_nothing">Nothing</string>
++    <string name="widget_fade_faded_custom">Custom…</string>
++    <string name="widget_fade_faded_custom_value">Custom (%1$d%%)</string>
++    <string name="widget_fade_faded_custom_title">Widget Fades To (%)</string>
++    <string name="widget_fade_faded_custom_invalid">Enter a number from %1$d to %2$d</string>
 +
 +    <string name="widget_fade_lit_title">Stays Lit ✦</string>
-+    <string name="desc_widget_fade_lit">Timed: how long a tap lights it, also while in an app</string>
++    <string name="desc_widget_fade_lit">How long it stays lit after a tap or use. Toggle fades by itself after this too</string>
 +    <string name="widget_fade_seconds">%1$ds</string>
 +    <string name="widget_fade_minutes">%1$d min</string>
 +
