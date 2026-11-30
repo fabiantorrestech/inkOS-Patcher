@@ -100,12 +100,12 @@ Builds [inkOS](https://github.com/gezimos/inkOS) releases with ten extra patches
   | Part | How it works |
   | --- | --- |
   | Open it | Assign the new **Tools** action to any gesture (Settings → Gestures: swipes, double tap, clock or date tap, the bottom shortcuts), or pinch Home and pick **Tools ✦** at the top of the quick menu. |
-  | Use it | A bottom sheet with plain labels in your Home font, size and alignment (no icons), in your own order. Tap a tool to launch it. No search, no way to your other apps. |
+  | Use it | A card at the bottom of Home with plain labels in your Home font, size and alignment (no icons), in your own order. Tap a tool to launch it. No search, no way to your other apps, and nothing to edit there. It appears and closes in one frame, with no slide animation (e-ink friendly): tap outside it, press Back, or pick a tool. |
   | Pages | Pages instead of scrolling: swipe up or down to jump a whole page at once with no animation (e-ink friendly). Small dim dots at the side show the page, like Home's; tap them for the next page. |
-  | Pick the apps | **Edit list** at the bottom of the sheet, or Settings → App Drawer → **Tools List ✦**. Hidden apps can be tools too. New tools go to the end. |
-  | Order and pages | **Arrange** at the bottom of the sheet opens the same editor as Home's Arrange pages: drag a page divider (or tap its ▲ ▼) to move tools between pages, ✕ removes a page, **+ Add page** adds one, **Even split** shares the tools out evenly. Tools move too: drag one by its handle, or tap its ▲ ▼. **Save** applies it. With no dividers, pages fill up by themselves; a page with more tools than fit is split; two dividers together make an empty page, as on Home. |
-  | Shuffle a page | In Arrange, each page has a shuffle icon (on its divider; on the **Page 1** line for the first page). When on, that page's tools come in a new random order every time Tools opens. |
-  | With the drawer off | Tools still opens. While the drawer is off and locked, changing the list needs your unlock, so it can't be used to get around the lock. |
+  | Pick the apps | Settings → App Drawer → **Tools ✦** → **Edit List ✦** (indented under it). Hidden apps can be tools too. New tools go to the end. |
+  | Order and pages | Settings → App Drawer → **Tools ✦** → **Arrange ✦** opens the same editor as Home's Arrange pages: drag a page divider (or tap its ▲ ▼) to move tools between pages, ✕ removes a page, **+ Add page** adds one, **Even split** shares the tools out evenly. Tools move too: drag one by its handle, or tap its ▲ ▼. **Save** applies it. With no dividers, pages fill up by themselves; a page with more tools than fit is split; two dividers together make an empty page, as on Home. |
+  | Shuffle a page | In Arrange, each page has a shuffle icon (on its divider; on the **Page 1** line for the first page). When on, the tools between that page's dividers come in a new random order every time Tools opens. They never leave their page. |
+  | With the drawer off | Tools still opens. While the drawer is off and locked, Edit List and Arrange need your unlock, so Tools can't be used to get around the lock. |
 
   The list is saved in backups and per launcher profile.
 
@@ -228,7 +228,7 @@ Only the page indicator beside the home apps changes. The bottom "Page Dots" wid
 
 Sits on app-drawer-toggle (doc/adr/0002), for the lock.
 
-- **New file `ui/tools/ToolsList.kt`.** The stored list (`TOOLS_LIST`, one line per item in display order: a tool as `package|activity|user serial`, a page break as `#page`, or `#page shuffle` when its page shuffles; a first line `#first shuffle` does that for page 1), the Tools sheet (pages in Home's look), the app picker, the Arrange editor (a copy of page-layout's divider editor, plus draggable tools), the quick menu item and the settings row.
+- **New file `ui/tools/ToolsList.kt`.** The stored list (`TOOLS_LIST`, one line per item in display order: a tool as `package|activity|user serial`, a page break as `#page`, or `#page shuffle` when its page shuffles; a first line `#first shuffle` does that for page 1), the Tools card (its own instant view over Home, pages in Home's look), the app picker, the Arrange editor (a copy of page-layout's divider editor, plus draggable tools and per-page shuffle), the quick menu item and the settings rows.
 - **New file `res/values/strings_tools_list.xml`.** Its strings.
 - **`Constants.kt`.** The `OpenTools` action and its label (stock inkOS falls back to a gesture's default for an action name it doesn't know, so backups stay safe).
 - **`GestureHelper.kt`, `HomeUI.kt`, `SettingsFragment.kt`.** One line each: run the action, the quick menu item, the Tools List row.
