@@ -1,4 +1,4 @@
-From fdbb4cbb5c397c0931dcbcab7d0428605d815d5e Mon Sep 17 00:00:00 2001
+From 1d497ee0baaeae15f07af1f5d5405af3a07c1260 Mon Sep 17 00:00:00 2001
 From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
 Date: Mon, 16 Nov 2026 17:55:45 -0600
 Subject: [PATCH] Home: page indicator side, auto-hide fade, opacity, pill dots
@@ -13,8 +13,12 @@ and marked ✦ (patcher setting):
   the indicator in the side margin outside the apps, so it never covers
   an app label.
 - Auto-hide: Off, 1s, 2s, 5s, 10s after the page last changed, the indicator
-  fades out (600 ms). It fades back in (250 ms) on the next page change
-  or when Home regains focus.
+  fades out (600 ms). It fades back in (250 ms) on the next page change.
+  Returning Home never does: the hold time runs on the clock for the
+  whole app process (PageIndicatorReveal, set by MainViewModel's
+  next/previous page), so coming back from an app, the drawer or
+  Settings shows it lit only if its time has not run out. Home rebuilds
+  and "reset to first page" on return no longer light it.
 - Fades To: what auto-hide fades to: Nothing (0%) or 10-90%.
 - Fade: Smooth or Instant (pops on/off in one frame, for e-ink).
 - Opacity: 10-100% for the whole indicator while shown.
@@ -27,15 +31,36 @@ ui/PageIndicatorOptions.kt; upstream files get small hooks only.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
+ .../com/github/gezimos/inkos/MainViewModel.kt |   2 +
  .../com/github/gezimos/inkos/data/Prefs.kt    |  22 ++
- .../gezimos/inkos/ui/PageIndicatorOptions.kt  | 277 ++++++++++++++++++
+ .../gezimos/inkos/ui/PageIndicatorOptions.kt  | 315 ++++++++++++++++++
  .../gezimos/inkos/ui/SettingsFragment.kt      |  76 +++++
  .../github/gezimos/inkos/ui/compose/HomeUI.kt |  12 +-
- .../res/values/strings_page_indicator.xml     |  35 +++
- 5 files changed, 418 insertions(+), 4 deletions(-)
+ .../res/values/strings_page_indicator.xml     |  35 ++
+ 6 files changed, 458 insertions(+), 4 deletions(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/PageIndicatorOptions.kt
  create mode 100644 app/src/main/res/values/strings_page_indicator.xml
 
+diff --git a/app/src/main/java/com/github/gezimos/inkos/MainViewModel.kt b/app/src/main/java/com/github/gezimos/inkos/MainViewModel.kt
+index d8478b0..002a3bd 100644
+--- a/app/src/main/java/com/github/gezimos/inkos/MainViewModel.kt
++++ b/app/src/main/java/com/github/gezimos/inkos/MainViewModel.kt
+@@ -1155,6 +1155,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+     }
+ 
+     fun nextPage() {
++        com.github.gezimos.inkos.ui.PageIndicatorReveal.pageChanged() // inkOS-Patcher: page-indicator-options
+         val currentPage = _homeUiState.value.currentPage
+         val totalPages = _homeUiState.value.homePagesNum
+         if (currentPage < totalPages - 1) {
+@@ -1163,6 +1164,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+     }
+ 
+     fun previousPage() {
++        com.github.gezimos.inkos.ui.PageIndicatorReveal.pageChanged() // inkOS-Patcher: page-indicator-options
+         val currentPage = _homeUiState.value.currentPage
+         if (currentPage > 0) {
+             setCurrentPage(currentPage - 1)
 diff --git a/app/src/main/java/com/github/gezimos/inkos/data/Prefs.kt b/app/src/main/java/com/github/gezimos/inkos/data/Prefs.kt
 index 8a46eb3..acd5677 100644
 --- a/app/src/main/java/com/github/gezimos/inkos/data/Prefs.kt
@@ -71,10 +96,10 @@ index 8a46eb3..acd5677 100644
          get() = prefs.getBoolean(HOME_PAGE_RESET, true)
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/PageIndicatorOptions.kt b/app/src/main/java/com/github/gezimos/inkos/ui/PageIndicatorOptions.kt
 new file mode 100644
-index 0000000..b9bd814
+index 0000000..f5c2225
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/PageIndicatorOptions.kt
-@@ -0,0 +1,277 @@
+@@ -0,0 +1,315 @@
 +package com.github.gezimos.inkos.ui
 +
 +// inkOS-Patcher: page-indicator-options patch.
@@ -82,7 +107,9 @@ index 0000000..b9bd814
 +//   - Side: Auto (vanilla: opposite the apps), Left or Right. Left/Right draw it in the empty
 +//     side margin outside the apps, so it never covers an app label.
 +//   - Auto-hide: N seconds after the page last changed, the counter fades out. It fades back in
-+//     on the next page change and whenever Home regains window focus.
++//     on the next page change. Returning Home (from an app, the drawer or Settings) never brings
++//     it back by itself: the hold time runs on the clock ([PageIndicatorReveal]), so it is still
++//     lit if you come back before it ran out and faded if you come back after.
 +//   - Fades To: how far auto-hide fades it: 0% = gone, or a faint 10-90%.
 +//   - Fade: Smooth (animated; also follows the system animation scale) or Instant (pops on and
 +//     off in one frame, so e-ink screens don't flicker through grey in-between frames).
@@ -90,9 +117,11 @@ index 0000000..b9bd814
 +//   - Dot style: Classic (vanilla) or Pill (small dimmed dots, the current page drawn as a
 +//     long pill, on a translucent backing).
 +// Settings rows are marked ✦ and indented under "Enable Page Indicator" ([PatcherSubSetting]).
-+// Upstream files only get small hooks: Prefs (6 values), HomeUI (one call), SettingsFragment (6 rows).
++// Upstream files only get small hooks: Prefs (6 values), HomeUI (one call), SettingsFragment (6 rows),
++// MainViewModel (next/previous page mark a page change).
 +
 +import android.content.SharedPreferences
++import android.os.SystemClock
 +import android.view.ViewTreeObserver
 +import androidx.compose.animation.core.Animatable
 +import androidx.compose.animation.core.tween
@@ -112,6 +141,7 @@ index 0000000..b9bd814
 +import androidx.compose.runtime.State
 +import androidx.compose.runtime.getValue
 +import androidx.compose.runtime.mutableIntStateOf
++import androidx.compose.runtime.mutableLongStateOf
 +import androidx.compose.runtime.mutableStateOf
 +import androidx.compose.runtime.remember
 +import androidx.compose.runtime.setValue
@@ -172,6 +202,29 @@ index 0000000..b9bd814
 +    fun isOptionKey(key: String?): Boolean = key in KEYS
 +}
 +
++/**
++ * When Home last changed page (or tried to, at the first/last page). Kept for the whole app
++ * process rather than per Home view, and on the [SystemClock.elapsedRealtime] clock, so the
++ * auto-hide time keeps running while another app is open, and a rebuilt Home (back from the
++ * drawer or Settings) or "reset to first page" on return does not light the counter up again.
++ */
++object PageIndicatorReveal {
++    /** Far enough in the past that any hold time has run out, without overflowing on maths. */
++    const val NEVER = Long.MIN_VALUE / 4
++    /** A reveal younger than this is "happening now" and fades in; older ones just land in place. */
++    private const val FRESH_MS = 400L
++
++    private val pageAt = mutableLongStateOf(NEVER)
++
++    /** Hooked in MainViewModel's nextPage / previousPage. */
++    fun pageChanged() { pageAt.longValue = SystemClock.elapsedRealtime() }
++
++    /** Reading it in composition subscribes to it. */
++    val lastPageChangeAt: Long get() = pageAt.longValue
++
++    fun isFresh(at: Long): Boolean = SystemClock.elapsedRealtime() - at < FRESH_MS
++}
++
 +data class PageIndicatorSettings(
 +    val side: Int,
 +    val autoHideSeconds: Int,
@@ -230,21 +283,31 @@ index 0000000..b9bd814
 +    showEditMode: Boolean
 +) {
 +    val settings by rememberPageIndicatorSettings(prefs)
-+    val shownAgainCount = rememberWindowFocusGainCount()
++    // Back on Home (window focus): only re-checks the hold time, never lights the counter up.
++    val focusGainCount = rememberWindowFocusGainCount()
 +
 +    val shownAlpha = settings.opacity / 100f
 +    // Fading to more than the shown opacity would make "hidden" brighter than "shown".
 +    val fadedAlpha = minOf(settings.fadedOpacity, settings.opacity) / 100f
 +    val autoHides = settings.autoHideSeconds > 0 && !showEditMode
 +
-+    // With auto-hide on, the counter starts faded and fades in, like after a page change.
-+    val alpha = remember { Animatable(if (autoHides) fadedAlpha else shownAlpha) }
 +    val instant = settings.fadeStyle == PageIndicatorOptions.FADE_INSTANT
-+    LaunchedEffect(currentPage, settings, showEditMode, shownAgainCount) {
-+        if (instant) alpha.snapTo(shownAlpha)
-+        else alpha.animateTo(shownAlpha, tween(PageIndicatorOptions.FADE_IN_MS))
-+        if (autoHides) {
-+            delay(settings.autoHideSeconds * 1000L)
++    val holdMs = settings.autoHideSeconds * 1000L
++    val changedAt = PageIndicatorReveal.lastPageChangeAt
++    fun remainingMs(): Long =
++        if (autoHides) changedAt + holdMs - SystemClock.elapsedRealtime() else Long.MAX_VALUE
++
++    // Starts where the hold time says: a new or rebuilt Home does not fade in by itself.
++    val alpha = remember { Animatable(if (remainingMs() > 0) shownAlpha else fadedAlpha) }
++    LaunchedEffect(changedAt, settings, showEditMode, focusGainCount) {
++        val remaining = remainingMs()
++        val target = if (remaining > 0) shownAlpha else fadedAlpha
++        // Only a page change happening right now fades in; returning Home, a rebuilt Home or a
++        // settings change just puts the counter where it should be.
++        if (instant || !PageIndicatorReveal.isFresh(changedAt)) alpha.snapTo(target)
++        else alpha.animateTo(target, tween(PageIndicatorOptions.FADE_IN_MS))
++        if (autoHides && remaining > 0) {
++            delay(remainingMs().coerceAtLeast(0))
 +            if (instant) alpha.snapTo(fadedAlpha)
 +            else alpha.animateTo(fadedAlpha, tween(PageIndicatorOptions.FADE_OUT_MS))
 +        }
@@ -518,5 +581,5 @@ index 0000000..a9edf77
 +    <string name="page_indicator_style_pill">Pill</string>
 +</resources>
 -- 
-2.54.0.windows.1
+2.43.0
 

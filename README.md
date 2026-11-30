@@ -1,6 +1,6 @@
 # inkOS-Patcher
 
-Builds [inkOS](https://github.com/gezimos/inkOS) releases with seven extra patches. Settings they add end with **✦** and sit indented under the stock setting they belong to:
+Builds [inkOS](https://github.com/gezimos/inkOS) releases with eight extra patches. Settings they add end with **✦** and sit indented under the stock setting they belong to:
 
 - **Settings backup: backups that work in both apps.** Settings → Backup & Restore files from the patched app also restore cleanly in stock inkOS:
 
@@ -64,13 +64,33 @@ Builds [inkOS](https://github.com/gezimos/inkOS) releases with seven extra patch
   | Setting | Choices |
   | --- | --- |
   | Side ✦ | **Auto** (stock: opposite the apps), Left, Right. Left and Right sit in the side margin, so they never cover an app name. |
-  | Auto-hide ✦ | **Off**, 1s, 2s, 5s, 10s. That long after the page changes, the dots fade out; they fade back in on the next swipe or when you return Home. |
+  | Auto-hide ✦ | **Off**, 1s, 2s, 5s, 10s. That long after the page changes, the dots fade out; they fade back in on the next swipe. |
   | &nbsp;&nbsp;Fades To ✦ | **Nothing** (0%) or 10–90%: how visible the dots stay after auto-hide |
   | &nbsp;&nbsp;Fade ✦ | **Smooth** (fades) or Instant (switches on/off at once) |
   | Opacity ✦ | 10–**100%** for the whole indicator |
   | Style ✦ | **Classic** (stock), Pill (small dimmed dots, the current page as a long pill, on a light backing) |
 
+  Returning Home (from an app, the app drawer or Settings) never lights the dots up by itself. The auto-hide time keeps running while you are away: come back before it runs out and they are still lit for the rest of it; come back after and they stay faded.
+
   Bold = default, which looks exactly like stock inkOS. **On e-ink:** set Fades To = Nothing and Fade = Instant, so the dots switch on and off in one screen refresh instead of flickering through greys.
+
+- **Widget fade: the Android widget stays faded until you tap it.** When the bottom widget is an Android widget, Settings → Home → (under the widget's height and margins) → **Fade When Idle ✦**:
+
+  | Setting | Choices |
+  | --- | --- |
+  | Swipes On Widget ✦ | **Widget**: a swipe that starts on the widget belongs to it, so scrolling a list widget never changes Home pages or runs a swipe action. Home: stock (Home sees every swipe). Works with any fade mode, even Off. |
+  | Fade When Idle ✦ | **Off** (stock), Timed, Toggle |
+  | &nbsp;&nbsp;Fades To ✦ | Nothing, 10–90% in steps of 10 (**40%**), or **Custom…** (type any 0–100%): how visible it is while faded |
+  | &nbsp;&nbsp;Stays Lit ✦ | 5s, 10s, **30s**, 1 min, 5 min, 10 min, 30 min: how long it stays lit after a tap or use (Toggle: how long until it fades by itself) |
+  | &nbsp;&nbsp;Touch Area ✦ | Widget only, or +8 to +48 dp (**+16 dp**): room left, right and below the widget that also counts as a tap. Never above it, where the apps are. |
+  | &nbsp;&nbsp;Fade ✦ | **Smooth** or Instant (for e-ink) |
+
+  | Mode | How it works |
+  | --- | --- |
+  | Timed | Touch the faded widget (or its Touch Area), even just starting a swipe, and it lights up for the Stays Lit time. Using the lit widget restarts that time. The time keeps counting while you are in an app: come back in time and it is still lit, come back later and it is faded. |
+  | Toggle | Touch the faded widget (or its Touch Area), even just starting a swipe, to light it. Tap the Touch Area to fade it again (taps on the lit widget go to the widget). If you forget, it fades by itself once unused for the Stays Lit time. Toggle always has at least +8 dp of Touch Area. |
+
+  The touch that wakes a faded widget also goes to the widget: a swipe scrolls it right away, a tap presses what is under your finger. A swipe near a lit widget never turns Toggle off. Edit mode always shows it fully.
 
 Unofficial build, not made by the inkOS developer. Supports inkOS **v0.6 and later**.
 
@@ -169,12 +189,22 @@ Behavior details:
 
 ### What the page-indicator-options patch changes
 
-- **New file `ui/PageIndicatorOptions.kt`.** The six settings, the placement and auto-hide fade logic, the settings-row indent helper, and the Pill dots.
+- **New file `ui/PageIndicatorOptions.kt`.** The six settings, the placement and auto-hide fade logic, `PageIndicatorReveal` (when the page last changed, on the clock, for the whole app), the settings-row indent helper, and the Pill dots.
 - **New file `res/values/strings_page_indicator.xml`.** The settings' strings.
 - **`HomeUI.kt`.** The page indicator call now goes through `PatchedPageIndicator` (one import, one call).
-- **`Prefs.kt` and `SettingsFragment.kt`.** Six stored settings (`PAGE_INDICATOR_SIDE`, `_AUTO_HIDE`, `_FADED_OPACITY`, `_FADE_STYLE`, `_OPACITY`, `_STYLE`) and five rows under Enable Page Indicator, greyed out while it's off.
+- **`Prefs.kt` and `SettingsFragment.kt`.** Six stored settings (`PAGE_INDICATOR_SIDE`, `_AUTO_HIDE`, `_FADED_OPACITY`, `_FADE_STYLE`, `_OPACITY`, `_STYLE`) and six rows under Enable Page Indicator, greyed out while it's off.
+- **`MainViewModel.kt`.** One line each in next/previous page: a page change shows the dots.
 
 Only the page indicator beside the home apps changes. The bottom "Page Dots" widget keeps the stock look.
+
+### What the widget-fade patch changes
+
+- **New file `ui/WidgetFade.kt`.** The six settings (read straight from the settings file, so `Prefs.kt` is untouched), the lit/faded state (`WidgetFade`, on the clock, for the whole app), `WidgetFadeBox` (the fade, the touch watcher and the Touch Area around the widget) and `WidgetFadeRows` (the settings rows).
+- **New file `res/values/strings_widget_fade.xml`.** Its strings.
+- **`HomeUI.kt`.** The Android widget call is wrapped in `WidgetFadeBox { ... }`.
+- **`SettingsFragment.kt`.** One call draws the rows under the Android widget settings.
+- **`GestureHelper.kt`.** A few lines: a touch that starts on the widget is skipped by Home's gestures (Swipes On Widget = Widget).
+- **Stored settings:** `ANDROID_WIDGET_FADE_MODE`, `_FADED_OPACITY`, `_LIT_SECONDS`, `_TOUCH_AREA`, `_FADE_STYLE` (backed up, in theme exports and per launcher profile), `ANDROID_WIDGET_SWIPES` (backed up).
 
 ## Installing
 
