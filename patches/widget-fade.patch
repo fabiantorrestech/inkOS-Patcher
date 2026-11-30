@@ -1,4 +1,4 @@
-From 9281e17909dcfc5dc08fb6dd4ef6eea3b6915b7c Mon Sep 17 00:00:00 2001
+From c79121b651dc73d08c93d1f36c299e7cb7725d11 Mon Sep 17 00:00:00 2001
 From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 15:16:03 +0000
 Subject: [PATCH] Home: Android widget fades when idle, tap or Touch Area
@@ -10,16 +10,16 @@ Content-Transfer-Encoding: 8bit
 Adds "Fade When Idle ✦" under the Android widget's settings in
 Settings > Home (shown when the bottom widget is an Android widget):
 - Off (default, vanilla), Timed or Toggle.
-- Timed: the widget sits faded; a tap on it or its Touch Area lights it
-  for "Stays Lit" (5 s, 10 s, 30 s, 1 min, 5 min, 10 min, 30 min;
+- Timed: the widget sits faded; any touch on it or its Touch Area (the
+  start of a swipe too) lights it for "Stays Lit" (5 s, 10 s, 30 s, 1 min, 5 min, 10 min, 30 min;
   default 30 s). Using the lit widget restarts the time. The time runs
   on the clock for the whole app process, so it keeps counting while
   another app is open.
-- Toggle: a tap on the faded widget or its Touch Area lights it; a tap
-  on the Touch Area fades it again. Forgotten, it fades by itself once
+- Toggle: any touch on the faded widget or its Touch Area lights it; a
+  real tap (not a swipe) on the Touch Area fades it again. Forgotten, it fades by itself once
   unused for the Stays Lit time.
-- The first tap on a faded widget only lights it up; it never presses a
-  button inside the widget.
+- The first touch on a faded widget only lights it up; it never presses
+  a button inside the widget.
 - Fades To: Nothing or 10-90% in steps of 10, or Custom (any 0-100%
   typed in); default 40%. Touch Area: room left, right and below the
   widget (0-48 dp, default 16; Toggle uses at least 8), never above it
@@ -35,10 +35,10 @@ call and SettingsFragment makes one call for the rows.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  .../gezimos/inkos/ui/SettingsFragment.kt      |   1 +
- .../com/github/gezimos/inkos/ui/WidgetFade.kt | 477 ++++++++++++++++++
+ .../com/github/gezimos/inkos/ui/WidgetFade.kt | 494 ++++++++++++++++++
  .../github/gezimos/inkos/ui/compose/HomeUI.kt |   8 +
  .../main/res/values/strings_widget_fade.xml   |  35 ++
- 4 files changed, 521 insertions(+)
+ 4 files changed, 538 insertions(+)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/WidgetFade.kt
  create mode 100644 app/src/main/res/values/strings_widget_fade.xml
 
@@ -56,19 +56,19 @@ index 730e996..ea2078b 100644
                          title = stringResource(R.string.remove_android_widget), option = "", fontSize = titleFontSize,
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/WidgetFade.kt b/app/src/main/java/com/github/gezimos/inkos/ui/WidgetFade.kt
 new file mode 100644
-index 0000000..797300f
+index 0000000..2d2a0c4
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/WidgetFade.kt
-@@ -0,0 +1,477 @@
+@@ -0,0 +1,494 @@
 +package com.github.gezimos.inkos.ui
 +
 +// inkOS-Patcher: widget-fade patch.
 +// "Fade When Idle" for the Android widget at the bottom of Home:
-+//   - Timed: the widget sits faded. A tap on it (or on its Touch Area) lights it up for the
-+//     "Stays Lit" time; using the lit widget restarts that time. The first tap on a faded widget
-+//     only lights it up, it never presses a button inside the widget.
-+//   - Toggle: a tap on the faded widget or its Touch Area lights it up; a tap on the Touch Area
-+//     fades it again (taps on the lit widget itself go to the widget). Forgotten, it fades by
++//   - Timed: the widget sits faded. Any touch on it (or on its Touch Area), a swipe included,
++//     lights it up for the "Stays Lit" time; using the lit widget restarts that time. The first
++//     touch on a faded widget only lights it up, it never presses a button inside the widget.
++//   - Toggle: any touch on the faded widget or its Touch Area lights it up; a tap on the Touch
++//     Area fades it again (taps on the lit widget itself go to the widget). Forgotten, it fades by
 +//     itself once it has gone unused for the "Stays Lit" time.
 +//   - Fades To: 0-90% in steps of 10, or a custom 0-100%.
 +//   - Touch Area: room left, right and below the widget that also counts as a tap. Never above
@@ -297,12 +297,11 @@ index 0000000..797300f
 +        toggleMode -> settings.touchArea.coerceAtLeast(WidgetFade.TOUCH_MIN_TOGGLE)
 +        else -> settings.touchArea
 +    }
-+    val onAreaTap: () -> Unit = {
-+        if (toggleMode) WidgetFade.setToggled(!lit) else WidgetFade.tapped()
-+    }
-+    val onFadedWidgetTap: () -> Unit = {
++    // Waking: any touch, the moment the finger lands (the start of a swipe counts too).
++    val wake: () -> Unit = {
 +        if (toggleMode) WidgetFade.setToggled(true) else WidgetFade.tapped()
 +    }
++    val isLit: () -> Boolean = { lit }
 +
 +    val density = LocalDensity.current
 +    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
@@ -330,7 +329,7 @@ index 0000000..797300f
 +                Box(
 +                    modifier = Modifier
 +                        .overlayRect(startPx - touchPx, 0, widgetWPx + 2 * touchPx, widgetHPx + touchPx)
-+                        .pointerInput(toggleMode) { onTap(onAreaTap) }
++                        .pointerInput(toggleMode) { touchArea(toggleMode, isLit, wake) }
 +                )
 +            }
 +
@@ -347,7 +346,7 @@ index 0000000..797300f
 +                Box(
 +                    modifier = Modifier
 +                        .overlayRect(startPx, 0, widgetWPx, widgetHPx)
-+                        .pointerInput(toggleMode) { onTap(onFadedWidgetTap) }
++                        .pointerInput(toggleMode) { wakeOnTouch(wake) }
 +                )
 +            }
 +        }
@@ -364,11 +363,29 @@ index 0000000..797300f
 +        layout(0, 0) { placeable.place(x, y) }
 +    }
 +
-+/** A tap (down and up without the touch being taken by a swipe). Nothing is consumed. */
-+private suspend fun PointerInputScope.onTap(action: () -> Unit) {
++/**
++ * The faded widget: any touch wakes it as soon as the finger lands, a swipe included. Nothing is
++ * consumed, so a Home swipe that starts here still works; the widget itself only gets touches
++ * from the next one on.
++ */
++private suspend fun PointerInputScope.wakeOnTouch(wake: () -> Unit) {
 +    awaitEachGesture {
 +        awaitFirstDown(requireUnconsumed = false)
-+        if (waitForUpOrCancellation() != null) action()
++        wake()
++    }
++}
++
++/**
++ * The Touch Area. Faded: any touch wakes the widget as soon as the finger lands. Lit: Timed
++ * restarts its time on any touch; Toggle fades it only on a real tap (down and up without a
++ * swipe), so a swipe near the widget never switches it off. Nothing is consumed.
++ */
++private suspend fun PointerInputScope.touchArea(toggleMode: Boolean, isLit: () -> Boolean, wake: () -> Unit) {
++    awaitEachGesture {
++        awaitFirstDown(requireUnconsumed = false)
++        val wasLit = isLit()
++        if (!toggleMode || !wasLit) wake()
++        if (toggleMode && wasLit && waitForUpOrCancellation() != null) WidgetFade.setToggled(false)
 +    }
 +}
 +
@@ -565,7 +582,7 @@ index c82a0ba..00307c6 100644
                      Spacer(modifier = Modifier.height(12.dp.scaled(screenScale)))
 diff --git a/app/src/main/res/values/strings_widget_fade.xml b/app/src/main/res/values/strings_widget_fade.xml
 new file mode 100644
-index 0000000..27e4ff5
+index 0000000..6ece099
 --- /dev/null
 +++ b/app/src/main/res/values/strings_widget_fade.xml
 @@ -0,0 +1,35 @@
@@ -574,7 +591,7 @@ index 0000000..27e4ff5
 +     The trailing star marks settings added by inkOS-Patcher. Dialog titles keep the full name. -->
 +<resources>
 +    <string name="widget_fade_mode_title">Fade When Idle ✦</string>
-+    <string name="desc_widget_fade_mode">Faded until you tap it or the area around it. Toggle: tap the area to fade it</string>
++    <string name="desc_widget_fade_mode">Faded until you touch it or the area around it. Toggle: tap the area to fade it</string>
 +    <string name="widget_fade_mode_off">Off</string>
 +    <string name="widget_fade_mode_timed">Timed</string>
 +    <string name="widget_fade_mode_toggle">Toggle</string>
@@ -595,7 +612,7 @@ index 0000000..27e4ff5
 +
 +    <string name="widget_fade_touch_title">Touch Area ✦</string>
 +    <string name="widget_fade_touch_dialog_title">Widget Touch Area</string>
-+    <string name="desc_widget_fade_touch">Room left, right and below it that counts as a tap. Toggle: tap here to fade it</string>
++    <string name="desc_widget_fade_touch">Room left, right and below it that counts as a touch. Toggle: tap here to fade it</string>
 +    <string name="widget_fade_touch_none">Widget only</string>
 +    <string name="widget_fade_touch_dp">+%1$d dp</string>
 +

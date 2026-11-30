@@ -86,10 +86,10 @@ Builds [inkOS](https://github.com/gezimos/inkOS) releases with eight extra patch
 
   | Mode | How it works |
   | --- | --- |
-  | Timed | Tap the faded widget (or its Touch Area) and it lights up for the Stays Lit time. Using the lit widget restarts that time. The time keeps counting while you are in an app: come back in time and it is still lit, come back later and it is faded. |
-  | Toggle | Tap the faded widget (or its Touch Area) to light it. Tap the Touch Area to fade it again (taps on the lit widget go to the widget). If you forget, it fades by itself once unused for the Stays Lit time. Toggle always has at least +8 dp of Touch Area. |
+  | Timed | Touch the faded widget (or its Touch Area), even just starting a swipe, and it lights up for the Stays Lit time. Using the lit widget restarts that time. The time keeps counting while you are in an app: come back in time and it is still lit, come back later and it is faded. |
+  | Toggle | Touch the faded widget (or its Touch Area), even just starting a swipe, to light it. Tap the Touch Area to fade it again (taps on the lit widget go to the widget). If you forget, it fades by itself once unused for the Stays Lit time. Toggle always has at least +8 dp of Touch Area. |
 
-  The first tap on a faded widget only lights it up, so you never press a widget button by accident. Swipes that start on it still work. Edit mode always shows it fully.
+  The first touch on a faded widget only lights it up, so you never press a widget button by accident; a swipe near a lit widget never turns Toggle off. Swipes that start on it still work. Edit mode always shows it fully.
 
 Unofficial build, not made by the inkOS developer. Supports inkOS **v0.6 and later**.
 
