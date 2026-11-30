@@ -1,4 +1,4 @@
-From d7c700f89e1ecd63d002ea997fa59d70f1f797b0 Mon Sep 17 00:00:00 2001
+From e4f2b794ebcfcbfe34882e739f6b36277a4fbf96 Mon Sep 17 00:00:00 2001
 From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
 Date: Sun, 29 Nov 2026 16:51:58 -0600
 Subject: [PATCH] Launcher Profiles: scheduled launcher setups (inkOS-Patcher)
@@ -33,11 +33,11 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  .../gezimos/inkos/ui/SettingsFragment.kt      |  12 +-
  .../inkos/ui/dialogs/ComposeDialogManager.kt  |   1 +
  .../inkos/ui/profiles/LauncherProfile.kt      | 165 +++++++++
- .../inkos/ui/profiles/LauncherProfiles.kt     | 254 ++++++++++++++
+ .../inkos/ui/profiles/LauncherProfiles.kt     | 256 ++++++++++++++
  .../ui/profiles/LauncherProfilesScreens.kt    | 323 ++++++++++++++++++
  .../inkos/ui/profiles/ProfileSchedule.kt      |  70 ++++
  .../res/values/strings_launcher_profiles.xml  |  48 +++
- 9 files changed, 873 insertions(+), 3 deletions(-)
+ 9 files changed, 875 insertions(+), 3 deletions(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/profiles/LauncherProfile.kt
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/profiles/LauncherProfiles.kt
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/profiles/LauncherProfilesScreens.kt
@@ -300,10 +300,10 @@ index 0000000..4e1eae3
 +}
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/profiles/LauncherProfiles.kt b/app/src/main/java/com/github/gezimos/inkos/ui/profiles/LauncherProfiles.kt
 new file mode 100644
-index 0000000..0283b42
+index 0000000..4245c32
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/profiles/LauncherProfiles.kt
-@@ -0,0 +1,254 @@
+@@ -0,0 +1,256 @@
 +package com.github.gezimos.inkos.ui.profiles
 +
 +import android.app.Activity
@@ -348,6 +348,8 @@ index 0000000..0283b42
 +        "PAGE_INDICATOR_SIDE", "PAGE_INDICATOR_AUTO_HIDE", "PAGE_INDICATOR_OPACITY",
 +        "PAGE_INDICATOR_STYLE", "PAGE_INDICATOR_FADED_OPACITY", "PAGE_INDICATOR_FADE_STYLE",
 +        "PAGE_INDICATOR_SHOW_ON", "PAGE_INDICATOR_TOUCH_AREA",
++        "ANDROID_WIDGET_FADE_MODE", "ANDROID_WIDGET_FADED_OPACITY", "ANDROID_WIDGET_LIT_SECONDS",
++        "ANDROID_WIDGET_TOUCH_AREA", "ANDROID_WIDGET_FADE_STYLE",
 +        "HOME_PAGE_SIZES"
 +    )
 +    private val HIDDEN_KEYS = setOf("HIDDEN_APPS", Constants.PrefKeys.APP_DRAWER_SEARCH_HIDDEN_APPS)

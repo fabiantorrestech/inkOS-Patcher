@@ -1,0 +1,541 @@
+From b1d32cada3ad18b876ff560d5a18710321a775e6 Mon Sep 17 00:00:00 2001
+From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 15:16:03 +0000
+Subject: [PATCH] Home: Android widget fades when idle, tap or Touch Area
+ lights it (inkOS-Patcher)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Adds "Fade When Idle ✦" under the Android widget's settings in
+Settings > Home (shown when the bottom widget is an Android widget):
+- Off (default, vanilla), Timed or Toggle.
+- Timed: the widget sits faded; a tap on it or its Touch Area lights it
+  for "Stays Lit" (5 s, 10 s, 30 s, 1 min, 5 min). Using the lit widget
+  restarts the time. The time runs on the clock for the whole app
+  process, so it keeps counting while another app is open.
+- Toggle: a tap on the faded widget or its Touch Area lights it and it
+  stays lit; a tap on the Touch Area fades it again.
+- The first tap on a faded widget only lights it up; it never presses a
+  button inside the widget.
+- Fades To: Nothing or 10-90% (default 20%). Touch Area: room left, right
+  and below the widget (0-48 dp, default 16; Toggle uses at least 8),
+  never above it where the apps are. Fade: Smooth or Instant (e-ink).
+- Returning Home or a rebuilt Home never lights it up by itself.
+Touches are watched, not consumed, so swipes that start on the widget
+area still work. Edit mode and the empty "Tap to choose widget" box are
+never faded.
+
+Logic, rows and state live in ui/WidgetFade.kt; HomeUI wraps the widget
+call and SettingsFragment makes one call for the rows.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../gezimos/inkos/ui/SettingsFragment.kt      |   1 +
+ .../com/github/gezimos/inkos/ui/WidgetFade.kt | 416 ++++++++++++++++++
+ .../github/gezimos/inkos/ui/compose/HomeUI.kt |   8 +
+ .../main/res/values/strings_widget_fade.xml   |  31 ++
+ 4 files changed, 456 insertions(+)
+ create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/WidgetFade.kt
+ create mode 100644 app/src/main/res/values/strings_widget_fade.xml
+
+diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt b/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt
+index 730e996..ea2078b 100644
+--- a/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt
++++ b/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt
+@@ -1294,6 +1294,7 @@ class SettingsFragment : Fragment() {
+                             liveUpdate = true) { viewModel.setAndroidWidgetMarginEnd(it) }
+                     }
+                 )
++                com.github.gezimos.inkos.ui.WidgetFadeRows(dialogBuilder, titleFontSize, enabled = homeUiState.androidWidgetId != -1) // inkOS-Patcher: widget-fade
+                 if (homeUiState.androidWidgetId != -1) {
+                     SettingsSelect(
+                         title = stringResource(R.string.remove_android_widget), option = "", fontSize = titleFontSize,
+diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/WidgetFade.kt b/app/src/main/java/com/github/gezimos/inkos/ui/WidgetFade.kt
+new file mode 100644
+index 0000000..4872f60
+--- /dev/null
++++ b/app/src/main/java/com/github/gezimos/inkos/ui/WidgetFade.kt
+@@ -0,0 +1,416 @@
++package com.github.gezimos.inkos.ui
++
++// inkOS-Patcher: widget-fade patch.
++// "Fade When Idle" for the Android widget at the bottom of Home:
++//   - Timed: the widget sits faded. A tap on it (or on its Touch Area) lights it up for the
++//     "Stays Lit" time; using the lit widget restarts that time. The first tap on a faded widget
++//     only lights it up, it never presses a button inside the widget.
++//   - Toggle: a tap on the faded widget or its Touch Area lights it up and it stays lit; a tap on
++//     the Touch Area fades it again (taps on the lit widget itself go to the widget).
++//   - Touch Area: room left, right and below the widget that also counts as a tap. Never above
++//     it, where the home apps are.
++// Lit / faded state lives in [WidgetFade] for the whole app process, on the
++// SystemClock.elapsedRealtime clock: it keeps running while another app is open, and returning
++// Home (or a rebuilt Home) never lights the widget up by itself.
++// Upstream files only get small hooks: HomeUI (wraps the widget call), SettingsFragment (one
++// call that draws the rows under the Android widget settings).
++
++import android.content.SharedPreferences
++import android.os.SystemClock
++import android.view.ViewTreeObserver
++import androidx.compose.animation.core.Animatable
++import androidx.compose.animation.core.tween
++import androidx.compose.foundation.gestures.awaitEachGesture
++import androidx.compose.foundation.gestures.awaitFirstDown
++import androidx.compose.foundation.gestures.waitForUpOrCancellation
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.BoxWithConstraints
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.padding
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.DisposableEffect
++import androidx.compose.runtime.LaunchedEffect
++import androidx.compose.runtime.State
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableIntStateOf
++import androidx.compose.runtime.mutableLongStateOf
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.graphics.graphicsLayer
++import androidx.compose.ui.input.pointer.PointerInputScope
++import androidx.compose.ui.input.pointer.pointerInput
++import androidx.compose.ui.layout.layout
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.platform.LocalDensity
++import androidx.compose.ui.platform.LocalView
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.unit.Constraints
++import androidx.compose.ui.unit.TextUnit
++import androidx.compose.ui.unit.dp
++import com.github.gezimos.inkos.R
++import com.github.gezimos.inkos.data.Prefs
++import com.github.gezimos.inkos.style.rememberScreenScale
++import com.github.gezimos.inkos.style.scaled
++import com.github.gezimos.inkos.ui.compose.SettingsComposable
++import com.github.gezimos.inkos.ui.dialogs.ComposeDialogManager
++import kotlinx.coroutines.delay
++import kotlin.math.roundToInt
++
++object WidgetFade {
++    const val KEY_MODE = "ANDROID_WIDGET_FADE_MODE"
++    const val KEY_FADED_OPACITY = "ANDROID_WIDGET_FADED_OPACITY"
++    const val KEY_LIT_SECONDS = "ANDROID_WIDGET_LIT_SECONDS"
++    const val KEY_TOUCH_AREA = "ANDROID_WIDGET_TOUCH_AREA"
++    const val KEY_FADE_STYLE = "ANDROID_WIDGET_FADE_STYLE"
++    private val KEYS = setOf(KEY_MODE, KEY_FADED_OPACITY, KEY_LIT_SECONDS, KEY_TOUCH_AREA, KEY_FADE_STYLE)
++
++    const val MODE_OFF = 0
++    const val MODE_TIMED = 1
++    const val MODE_TOGGLE = 2
++    const val MODE_COUNT = 3
++
++    /** Faded widget opacity in percent; 0 = invisible (it still answers taps). */
++    const val FADED_MIN = 0
++    const val FADED_MAX = 90
++    const val FADED_STEP = 10
++    const val FADED_DEFAULT = 20
++
++    /** "Stays Lit" choices in seconds. */
++    val LIT_SECONDS = listOf(5, 10, 30, 60, 300)
++    const val LIT_DEFAULT = 10
++
++    /** Touch Area in dp. Toggle needs some, or a lit widget could never be faded again. */
++    const val TOUCH_MIN = 0
++    const val TOUCH_MAX = 48
++    const val TOUCH_STEP = 8
++    const val TOUCH_DEFAULT = 16
++    const val TOUCH_MIN_TOGGLE = 8
++
++    const val FADE_SMOOTH = 0
++    const val FADE_INSTANT = 1
++    const val FADE_STYLE_COUNT = 2
++
++    const val FADE_IN_MS = 250
++    const val FADE_OUT_MS = 600
++
++    fun isOptionKey(key: String?): Boolean = key in KEYS
++
++    fun nextLitSeconds(current: Int): Int {
++        val index = LIT_SECONDS.indexOf(current)
++        return LIT_SECONDS[(index + 1) % LIT_SECONDS.size]
++    }
++
++    // --- Lit / faded state, shared by every Home view for the whole process ---
++
++    /** Far enough in the past that any lit time has run out, without overflowing on maths. */
++    const val NEVER = Long.MIN_VALUE / 4
++    /** A change younger than this is "happening now" and fades; older ones just land in place. */
++    private const val FRESH_MS = 400L
++
++    private val tapAt = mutableLongStateOf(NEVER)
++    private val toggledOn = mutableStateOf(false)
++    private val toggledAt = mutableLongStateOf(NEVER)
++
++    val lastTapAt: Long get() = tapAt.longValue
++    val isToggledOn: Boolean get() = toggledOn.value
++    val lastToggleAt: Long get() = toggledAt.longValue
++
++    fun tapped() { tapAt.longValue = SystemClock.elapsedRealtime() }
++
++    fun setToggled(on: Boolean) {
++        if (toggledOn.value == on) return
++        toggledOn.value = on
++        toggledAt.longValue = SystemClock.elapsedRealtime()
++    }
++
++    fun isFresh(at: Long): Boolean = SystemClock.elapsedRealtime() - at < FRESH_MS
++}
++
++data class WidgetFadeSettings(
++    val mode: Int,
++    val fadedOpacity: Int,
++    val litSeconds: Int,
++    val touchArea: Int,
++    val fadeStyle: Int
++) {
++    companion object {
++        fun read(sp: SharedPreferences) = WidgetFadeSettings(
++            mode = sp.getInt(WidgetFade.KEY_MODE, WidgetFade.MODE_OFF).coerceIn(0, WidgetFade.MODE_COUNT - 1),
++            fadedOpacity = sp.getInt(WidgetFade.KEY_FADED_OPACITY, WidgetFade.FADED_DEFAULT)
++                .coerceIn(WidgetFade.FADED_MIN, WidgetFade.FADED_MAX),
++            litSeconds = sp.getInt(WidgetFade.KEY_LIT_SECONDS, WidgetFade.LIT_DEFAULT).coerceIn(1, 3600),
++            touchArea = sp.getInt(WidgetFade.KEY_TOUCH_AREA, WidgetFade.TOUCH_DEFAULT)
++                .coerceIn(WidgetFade.TOUCH_MIN, WidgetFade.TOUCH_MAX),
++            fadeStyle = sp.getInt(WidgetFade.KEY_FADE_STYLE, WidgetFade.FADE_SMOOTH)
++                .coerceIn(0, WidgetFade.FADE_STYLE_COUNT - 1)
++        )
++    }
++}
++
++/** The settings as Compose state, updated as soon as Settings writes them. */
++@Composable
++private fun rememberWidgetFadeSettings(sp: SharedPreferences): State<WidgetFadeSettings> {
++    val settings = remember(sp) { mutableStateOf(WidgetFadeSettings.read(sp)) }
++    DisposableEffect(sp) {
++        // SharedPreferences keeps listeners weakly; onDispose below holds this one strongly.
++        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
++            if (WidgetFade.isOptionKey(key)) settings.value = WidgetFadeSettings.read(sp)
++        }
++        sp.registerOnSharedPreferenceChangeListener(listener)
++        onDispose { sp.unregisterOnSharedPreferenceChangeListener(listener) }
++    }
++    return settings
++}
++
++/**
++ * Wraps HomeUI's Android widget. [widgetHeight] (dp), [marginStart] and [marginEnd] (percent of
++ * the width) are the values HomeUI passes to the widget, so the faded-tap catcher and the Touch
++ * Area match its box. [active] = a widget is set and Home is not in edit mode.
++ */
++@Composable
++fun WidgetFadeBox(
++    widgetHeight: Int,
++    marginStart: Int,
++    marginEnd: Int,
++    active: Boolean,
++    content: @Composable () -> Unit
++) {
++    val context = LocalContext.current
++    val sp = remember(context) { Prefs(context).sharedPrefs }
++    val settings by rememberWidgetFadeSettings(sp)
++    val focusGainCount = rememberWindowFocusGainCount()
++
++    val on = active && settings.mode != WidgetFade.MODE_OFF
++    val toggleMode = settings.mode == WidgetFade.MODE_TOGGLE
++    val fadedAlpha = settings.fadedOpacity / 100f
++    val litMs = settings.litSeconds * 1000L
++    val instant = settings.fadeStyle == WidgetFade.FADE_INSTANT
++    val changedAt = if (toggleMode) WidgetFade.lastToggleAt else WidgetFade.lastTapAt
++    val toggledOn = WidgetFade.isToggledOn
++
++    fun remainingMs(): Long = when {
++        !on -> Long.MAX_VALUE
++        toggleMode -> if (toggledOn) Long.MAX_VALUE else -1L
++        else -> changedAt + litMs - SystemClock.elapsedRealtime()
++    }
++
++    // Starts where the state says: a new or rebuilt Home does not light up by itself.
++    val alpha = remember { Animatable(if (remainingMs() > 0) 1f else fadedAlpha) }
++    var lit by remember { mutableStateOf(remainingMs() > 0) }
++    LaunchedEffect(on, changedAt, toggledOn, settings, focusGainCount) {
++        val remaining = remainingMs()
++        lit = remaining > 0
++        val target = if (lit) 1f else fadedAlpha
++        // Only a tap happening right now fades; returning Home or a settings change just puts
++        // the widget where it should be.
++        if (instant || !WidgetFade.isFresh(changedAt)) alpha.snapTo(target)
++        else alpha.animateTo(target, tween(WidgetFade.FADE_IN_MS))
++        if (lit && remaining != Long.MAX_VALUE) {
++            delay(remainingMs().coerceAtLeast(0))
++            lit = false
++            if (instant) alpha.snapTo(fadedAlpha)
++            else alpha.animateTo(fadedAlpha, tween(WidgetFade.FADE_OUT_MS))
++        }
++    }
++
++    val touchAreaDp = when {
++        !on -> 0
++        toggleMode -> settings.touchArea.coerceAtLeast(WidgetFade.TOUCH_MIN_TOGGLE)
++        else -> settings.touchArea
++    }
++    val onAreaTap: () -> Unit = {
++        if (toggleMode) WidgetFade.setToggled(!WidgetFade.isToggledOn) else WidgetFade.tapped()
++    }
++    val onFadedWidgetTap: () -> Unit = {
++        if (toggleMode) WidgetFade.setToggled(true) else WidgetFade.tapped()
++    }
++
++    val density = LocalDensity.current
++    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
++        val totalPx = constraints.maxWidth.toFloat()
++        val startPx = (totalPx * marginStart / 100f).roundToInt()
++        val widgetWPx = (totalPx * (1f - (marginStart + marginEnd) / 100f)).roundToInt().coerceAtLeast(0)
++        val widgetHPx = with(density) { widgetHeight.dp.roundToPx() }
++        val touchPx = with(density) { touchAreaDp.dp.roundToPx() }
++
++        // Touch Area, drawn under the widget so taps on a lit widget still reach the widget.
++        // Grows left, right and down only.
++        if (on && touchPx > 0) {
++            Box(
++                modifier = Modifier
++                    .overlayRect(startPx - touchPx, 0, widgetWPx + 2 * touchPx, widgetHPx + touchPx)
++                    .pointerInput(toggleMode) { onTap(onAreaTap) }
++            )
++        }
++
++        Box(
++            modifier = Modifier
++                .fillMaxWidth()
++                .graphicsLayer { this.alpha = if (on) alpha.value else 1f }
++                // Timed: using the lit widget keeps it lit. Only watches, never consumes.
++                .then(
++                    if (on && lit && !toggleMode) Modifier.pointerInput(Unit) { keepLitWhileUsed() }
++                    else Modifier
++                )
++        ) {
++            content()
++        }
++
++        // Faded: the first tap only lights the widget up; it never reaches the widget's buttons.
++        if (on && !lit) {
++            Box(
++                modifier = Modifier
++                    .overlayRect(startPx, 0, widgetWPx, widgetHPx)
++                    .pointerInput(toggleMode) { onTap(onFadedWidgetTap) }
++            )
++        }
++    }
++}
++
++/**
++ * Places this element at [x], [y] with size [width] x [height] (px) while reporting no size to
++ * the parent, so the overlays never change the widget row's layout.
++ */
++private fun Modifier.overlayRect(x: Int, y: Int, width: Int, height: Int): Modifier =
++    layout { measurable, _ ->
++        val placeable = measurable.measure(Constraints.fixed(width.coerceAtLeast(0), height.coerceAtLeast(0)))
++        layout(0, 0) { placeable.place(x, y) }
++    }
++
++/** A tap (down and up without the touch being taken by a swipe). Nothing is consumed. */
++private suspend fun PointerInputScope.onTap(action: () -> Unit) {
++    awaitEachGesture {
++        awaitFirstDown(requireUnconsumed = false)
++        if (waitForUpOrCancellation() != null) action()
++    }
++}
++
++/** Every touch on the lit widget restarts the Stays Lit time, also when the finger lifts. */
++private suspend fun PointerInputScope.keepLitWhileUsed() {
++    awaitEachGesture {
++        awaitFirstDown(requireUnconsumed = false)
++        WidgetFade.tapped()
++        try {
++            waitForUpOrCancellation()
++        } finally {
++            WidgetFade.tapped()
++        }
++    }
++}
++
++/** Counts how often this window regained focus, e.g. when returning Home from another app. */
++@Composable
++private fun rememberWindowFocusGainCount(): Int {
++    val view = LocalView.current
++    var count by remember { mutableIntStateOf(0) }
++    DisposableEffect(view) {
++        val listener = ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
++            if (hasFocus) count++
++        }
++        view.viewTreeObserver.addOnWindowFocusChangeListener(listener)
++        onDispose { view.viewTreeObserver.removeOnWindowFocusChangeListener(listener) }
++    }
++    return count
++}
++
++// --- Settings rows ---
++
++@Composable
++private fun Indented(level: Int, content: @Composable () -> Unit) {
++    Box(modifier = Modifier.padding(start = 16.dp.scaled(rememberScreenScale()) * level)) {
++        content()
++    }
++}
++
++/**
++ * The widget-fade rows, drawn under the Android widget's stock settings: "Fade When Idle" one
++ * level in, its options one level deeper. [enabled] = a widget is set.
++ */
++@Composable
++fun WidgetFadeRows(dialogs: ComposeDialogManager, titleFontSize: TextUnit, enabled: Boolean) {
++    val context = LocalContext.current
++    val sp = remember(context) { Prefs(context).sharedPrefs }
++    val settings by rememberWidgetFadeSettings(sp)
++    fun put(key: String, value: Int) = sp.edit().putInt(key, value).apply()
++
++    val modeLabels = listOf(
++        stringResource(R.string.widget_fade_mode_off),
++        stringResource(R.string.widget_fade_mode_timed),
++        stringResource(R.string.widget_fade_mode_toggle)
++    )
++    val fadeOn = enabled && settings.mode != WidgetFade.MODE_OFF
++    val fadedLabel: (Int) -> String = {
++        if (it == 0) context.getString(R.string.widget_fade_faded_nothing) else "$it%"
++    }
++    val touchLabel: (Int) -> String = {
++        if (it == 0) context.getString(R.string.widget_fade_touch_none)
++        else context.getString(R.string.widget_fade_touch_dp, it)
++    }
++    val litLabel: (Int) -> String = {
++        if (it >= 60) context.getString(R.string.widget_fade_minutes, it / 60)
++        else context.getString(R.string.widget_fade_seconds, it)
++    }
++    val fadeStyleLabels = listOf(
++        stringResource(R.string.widget_fade_style_smooth),
++        stringResource(R.string.widget_fade_style_instant)
++    )
++
++    Indented(1) {
++        SettingsComposable.SettingsSelect(
++            title = stringResource(R.string.widget_fade_mode_title),
++            option = modeLabels.getOrElse(settings.mode) { modeLabels[0] },
++            description = stringResource(R.string.desc_widget_fade_mode),
++            enabled = enabled, fontSize = titleFontSize,
++            onClick = { put(WidgetFade.KEY_MODE, (settings.mode + 1) % WidgetFade.MODE_COUNT) }
++        )
++    }
++    Indented(2) {
++        SettingsComposable.SettingsSelect(
++            title = stringResource(R.string.widget_fade_faded_title),
++            option = fadedLabel(settings.fadedOpacity),
++            description = stringResource(R.string.desc_widget_fade_faded),
++            enabled = fadeOn, fontSize = titleFontSize,
++            onClick = {
++                dialogs.showSliderDialog(context, context.getString(R.string.widget_fade_faded_dialog_title),
++                    WidgetFade.FADED_MIN, WidgetFade.FADED_MAX, settings.fadedOpacity, step = WidgetFade.FADED_STEP,
++                    valueFormatter = fadedLabel) { put(WidgetFade.KEY_FADED_OPACITY, it) }
++            }
++        )
++    }
++    Indented(2) {
++        SettingsComposable.SettingsSelect(
++            title = stringResource(R.string.widget_fade_lit_title),
++            option = litLabel(settings.litSeconds),
++            description = stringResource(R.string.desc_widget_fade_lit),
++            enabled = fadeOn && settings.mode == WidgetFade.MODE_TIMED, fontSize = titleFontSize,
++            onClick = { put(WidgetFade.KEY_LIT_SECONDS, WidgetFade.nextLitSeconds(settings.litSeconds)) }
++        )
++    }
++    Indented(2) {
++        SettingsComposable.SettingsSelect(
++            title = stringResource(R.string.widget_fade_touch_title),
++            option = touchLabel(
++                if (settings.mode == WidgetFade.MODE_TOGGLE) settings.touchArea.coerceAtLeast(WidgetFade.TOUCH_MIN_TOGGLE)
++                else settings.touchArea
++            ),
++            description = stringResource(R.string.desc_widget_fade_touch),
++            enabled = fadeOn, fontSize = titleFontSize,
++            onClick = {
++                dialogs.showSliderDialog(context, context.getString(R.string.widget_fade_touch_dialog_title),
++                    WidgetFade.TOUCH_MIN, WidgetFade.TOUCH_MAX, settings.touchArea, step = WidgetFade.TOUCH_STEP,
++                    valueFormatter = touchLabel) { put(WidgetFade.KEY_TOUCH_AREA, it) }
++            }
++        )
++    }
++    Indented(2) {
++        SettingsComposable.SettingsSelect(
++            title = stringResource(R.string.widget_fade_style_title),
++            option = fadeStyleLabels.getOrElse(settings.fadeStyle) { fadeStyleLabels[0] },
++            description = stringResource(R.string.desc_widget_fade_style),
++            enabled = fadeOn, fontSize = titleFontSize,
++            onClick = { put(WidgetFade.KEY_FADE_STYLE, (settings.fadeStyle + 1) % WidgetFade.FADE_STYLE_COUNT) }
++        )
++    }
++}
+diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/compose/HomeUI.kt b/app/src/main/java/com/github/gezimos/inkos/ui/compose/HomeUI.kt
+index c82a0ba..00307c6 100644
+--- a/app/src/main/java/com/github/gezimos/inkos/ui/compose/HomeUI.kt
++++ b/app/src/main/java/com/github/gezimos/inkos/ui/compose/HomeUI.kt
+@@ -423,6 +423,13 @@ fun HomeUI(
+                 }
+                 Constants.BottomWidgetType.AndroidWidget.value -> {
+                     Spacer(modifier = Modifier.height(12.dp.scaled(screenScale)))
++                    // inkOS-Patcher: widget-fade (fade when idle, tap / Touch Area to light it)
++                    com.github.gezimos.inkos.ui.WidgetFadeBox(
++                        widgetHeight = state.androidWidgetHeight,
++                        marginStart = state.androidWidgetMarginStart,
++                        marginEnd = state.androidWidgetMarginEnd,
++                        active = state.androidWidgetId != -1 && !showEditMode
++                    ) {
+                     HomeAndroidWidget(
+                         widgetHeight = state.androidWidgetHeight,
+                         marginStart = state.androidWidgetMarginStart,
+@@ -434,6 +441,7 @@ fun HomeUI(
+                         onMarginStartChange = callbacks.onAndroidWidgetMarginStartChange,
+                         onMarginEndChange = callbacks.onAndroidWidgetMarginEndChange
+                     )
++                    }
+                 }
+                 Constants.BottomWidgetType.Shortcuts.value -> {
+                     Spacer(modifier = Modifier.height(12.dp.scaled(screenScale)))
+diff --git a/app/src/main/res/values/strings_widget_fade.xml b/app/src/main/res/values/strings_widget_fade.xml
+new file mode 100644
+index 0000000..ed35a98
+--- /dev/null
++++ b/app/src/main/res/values/strings_widget_fade.xml
+@@ -0,0 +1,31 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- inkOS-Patcher: widget-fade patch. Kept out of strings.xml so upstream edits never conflict.
++     The trailing star marks settings added by inkOS-Patcher. Dialog titles keep the full name. -->
++<resources>
++    <string name="widget_fade_mode_title">Fade When Idle ✦</string>
++    <string name="desc_widget_fade_mode">Faded until you tap it or the area around it</string>
++    <string name="widget_fade_mode_off">Off</string>
++    <string name="widget_fade_mode_timed">Timed</string>
++    <string name="widget_fade_mode_toggle">Toggle</string>
++
++    <string name="widget_fade_faded_title">Fades To ✦</string>
++    <string name="widget_fade_faded_dialog_title">Widget Fades To</string>
++    <string name="desc_widget_fade_faded">How visible it stays while faded</string>
++    <string name="widget_fade_faded_nothing">Nothing</string>
++
++    <string name="widget_fade_lit_title">Stays Lit ✦</string>
++    <string name="desc_widget_fade_lit">Timed: how long a tap lights it, also while in an app</string>
++    <string name="widget_fade_seconds">%1$ds</string>
++    <string name="widget_fade_minutes">%1$d min</string>
++
++    <string name="widget_fade_touch_title">Touch Area ✦</string>
++    <string name="widget_fade_touch_dialog_title">Widget Touch Area</string>
++    <string name="desc_widget_fade_touch">Room left, right and below it that counts as a tap. Toggle: tap here to fade it</string>
++    <string name="widget_fade_touch_none">Widget only</string>
++    <string name="widget_fade_touch_dp">+%1$d dp</string>
++
++    <string name="widget_fade_style_title">Fade ✦</string>
++    <string name="desc_widget_fade_style">Instant suits e-ink (no grey flicker)</string>
++    <string name="widget_fade_style_smooth">Smooth</string>
++    <string name="widget_fade_style_instant">Instant</string>
++</resources>
+-- 
+2.43.0
+

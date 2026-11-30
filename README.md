@@ -1,6 +1,6 @@
 # inkOS-Patcher
 
-Builds [inkOS](https://github.com/gezimos/inkOS) releases with seven extra patches. Settings they add end with **✦** and sit indented under the stock setting they belong to:
+Builds [inkOS](https://github.com/gezimos/inkOS) releases with eight extra patches. Settings they add end with **✦** and sit indented under the stock setting they belong to:
 
 - **Settings backup: backups that work in both apps.** Settings → Backup & Restore files from the patched app also restore cleanly in stock inkOS:
 
@@ -75,6 +75,23 @@ Builds [inkOS](https://github.com/gezimos/inkOS) releases with seven extra patch
   Returning Home (from an app, the app drawer or Settings) never lights the dots up by itself. The auto-hide time keeps running while you are away: come back before it runs out and they are still lit for the rest of it; come back after and they stay faded.
 
   Bold = default, which looks exactly like stock inkOS. **On e-ink:** set Fades To = Nothing and Fade = Instant, so the dots switch on and off in one screen refresh instead of flickering through greys.
+
+- **Widget fade: the Android widget stays faded until you tap it.** When the bottom widget is an Android widget, Settings → Home → (under the widget's height and margins) → **Fade When Idle ✦**:
+
+  | Setting | Choices |
+  | --- | --- |
+  | Fade When Idle ✦ | **Off** (stock), Timed, Toggle |
+  | &nbsp;&nbsp;Fades To ✦ | Nothing or 10–90% (**20%**): how visible it is while faded |
+  | &nbsp;&nbsp;Stays Lit ✦ | Timed only: 5s, **10s**, 30s, 1 min, 5 min |
+  | &nbsp;&nbsp;Touch Area ✦ | Widget only, or +8 to +48 dp (**+16 dp**): room left, right and below the widget that also counts as a tap. Never above it, where the apps are. |
+  | &nbsp;&nbsp;Fade ✦ | **Smooth** or Instant (for e-ink) |
+
+  | Mode | How it works |
+  | --- | --- |
+  | Timed | Tap the faded widget (or its Touch Area) and it lights up for the Stays Lit time. Using the lit widget restarts that time. The time keeps counting while you are in an app: come back in time and it is still lit, come back later and it is faded. |
+  | Toggle | Tap the faded widget (or its Touch Area) to light it; it stays lit. Tap the Touch Area to fade it again (taps on the lit widget go to the widget). Toggle always has at least +8 dp of Touch Area. |
+
+  The first tap on a faded widget only lights it up, so you never press a widget button by accident. Swipes that start on it still work. Edit mode always shows it fully.
 
 Unofficial build, not made by the inkOS developer. Supports inkOS **v0.6 and later**.
 
@@ -180,6 +197,14 @@ Behavior details:
 - **`MainViewModel.kt`.** One line each in next/previous page: a page change shows the dots (Show On = Page change).
 
 Only the page indicator beside the home apps changes. The bottom "Page Dots" widget keeps the stock look.
+
+### What the widget-fade patch changes
+
+- **New file `ui/WidgetFade.kt`.** The five settings (read straight from the settings file, so `Prefs.kt` is untouched), the lit/faded state (`WidgetFade`, on the clock, for the whole app), `WidgetFadeBox` (the fade, the faded-tap catcher and the Touch Area around the widget) and `WidgetFadeRows` (the settings rows).
+- **New file `res/values/strings_widget_fade.xml`.** Its strings.
+- **`HomeUI.kt`.** The Android widget call is wrapped in `WidgetFadeBox { ... }`.
+- **`SettingsFragment.kt`.** One call draws the rows under the Android widget settings.
+- **Stored settings:** `ANDROID_WIDGET_FADE_MODE`, `_FADED_OPACITY`, `_LIT_SECONDS`, `_TOUCH_AREA`, `_FADE_STYLE` (backed up, in theme exports and per launcher profile).
 
 ## Installing
 
