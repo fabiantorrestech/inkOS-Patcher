@@ -1,4 +1,4 @@
-From 58884751b76d0401c44a21b123f0f3b902344c14 Mon Sep 17 00:00:00 2001
+From 0cd6bf8bd9479276c61c943d15f1e0d0e42d6ea7 Mon Sep 17 00:00:00 2001
 From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 19:10:10 +0000
 Subject: [PATCH] Tools: a short list of set-aside apps on a gesture or the
@@ -18,16 +18,19 @@ calendar, clock, ...) without a Home slot and without the app drawer.
   font, size, caps and alignment (no icons), in your order; a tap
   launches one. No search and no way to the other apps. Works while the
   App Drawer is Off, and for hidden apps.
-- The list has pages, not scrolling: a swipe or the ▲ ▼ buttons jump a
-  whole page with no animation and the sheet keeps its height (e-ink
-  friendly). Taps have no ripple.
+- The list has pages, not scrolling: a swipe jumps a whole page with no
+  animation and the sheet keeps its height (e-ink friendly). Small dim
+  page dots at the side, away from the labels like Home's indicator,
+  show the page; tapping them goes to the next one. Taps have no ripple.
 - "Arrange" sets the order and the pages with the same editor as
   Home's Arrange pages (page-layout patch): a full-screen list with a
   draggable divider per page (arrows and ✕ too), "+ Add page", "Even
   split", Cancel / Save. Here the tools move as well, dragged by their
-  grab handle or with their arrows. Without dividers the pages fill by
-  themselves; a page with more tools than fit the sheet is split; an
-  empty page is skipped. New tools go to the end. The editor code is a
+  grab handle or with their arrows, and every page has a shuffle
+  switch: its tools come in a new random order each time the sheet
+  opens. Without dividers the pages fill by themselves; a page with
+  more tools than fit the sheet is split; two dividers together make an
+  empty page, as on Home. New tools go to the end. The editor code is a
   copy, so the two patches stay independent.
 - "Edit list" in the sheet, and Settings > App Drawer > "Tools List ✦",
   pick the apps (real launcher apps of any Android user; not shortcuts
@@ -35,7 +38,8 @@ calendar, clock, ...) without a Home slot and without the app drawer.
   the drawer is locked, changing the list needs the unlock.
 - Stored as TOOLS_LIST in the main prefs: one line per item in display
   order, a tool as "package|activity|user serial", a page break as
-  "#page". Stock inkOS falls back to a
+  "#page" ("#page shuffle" when its page shuffles; a first line
+  "#first shuffle" does that for the first page). Stock inkOS falls back to a
   gesture's default for the unknown action name, so backups stay safe.
 
 Sits on the app-drawer-toggle patch (for the lock). Logic lives in
@@ -49,9 +53,9 @@ Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
  .../gezimos/inkos/ui/SettingsFragment.kt      |   1 +
  .../gezimos/inkos/ui/compose/GestureHelper.kt |   1 +
  .../github/gezimos/inkos/ui/compose/HomeUI.kt |   1 +
- .../gezimos/inkos/ui/tools/ToolsList.kt       | 720 ++++++++++++++++++
- .../main/res/values/strings_tools_list.xml    |  22 +
- 6 files changed, 751 insertions(+), 2 deletions(-)
+ .../gezimos/inkos/ui/tools/ToolsList.kt       | 853 ++++++++++++++++++
+ .../main/res/values/strings_tools_list.xml    |  24 +
+ 6 files changed, 886 insertions(+), 2 deletions(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
  create mode 100644 app/src/main/res/values/strings_tools_list.xml
 
@@ -131,10 +135,10 @@ index c82a0ba..0c15472 100644
              title = stringResource(R.string.inkos_settings),
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
 new file mode 100644
-index 0000000..5804059
+index 0000000..803aef5
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
-@@ -0,0 +1,720 @@
+@@ -0,0 +1,853 @@
 +package com.github.gezimos.inkos.ui.tools
 +
 +// inkOS-Patcher: tools-list patch.
@@ -145,16 +149,20 @@ index 0000000..5804059
 +// both open the same bottom sheet. It shows the tools as plain labels in Home's own font, size,
 +// caps and alignment (no icons), in the order you gave them. Tapping one launches it. It works
 +// while the App Drawer is Off, and it has no search and no way to the other apps.
-+// The list has pages, not scrolling ([PagedList]): a swipe or the ▲ ▼ buttons jump a whole page
-+// at once with no animation, which suits e-ink. "Arrange" sets the order and the pages with the
++// The list has pages, not scrolling ([PagedList]): a swipe jumps a whole page at once with no
++// animation, which suits e-ink; small dim dots at the side show the page (tap them for the
++// next one). "Arrange" sets the order and the pages with the
 +// same editor as Home's Arrange pages: draggable page dividers (arrows and ✕ too), "+ Add page"
-+// and "Even split"; here the tools can be dragged as well. Without dividers the pages fill up
-+// by themselves; a page with more tools than fit is split; an empty page is skipped.
++// and "Even split"; here the tools can be dragged as well, and each page has a shuffle switch
++// (its tools come in a new random order every time the sheet opens). Without dividers the
++// pages fill up by themselves; a page with more tools than fit is split; two dividers together
++// make an empty page, as on Home.
 +// "Edit list" (in the sheet, or Settings > App Drawer > "Tools List ✦") picks the apps and goes
 +// through PatcherLock.guard, so while the drawer is locked it needs the unlock (otherwise it
 +// would be a way around the lock).
 +// Stored in the main prefs as [KEY]: one line per item in display order, a tool as
-+// "package|activity|user serial" and a page break as "#page". Backups (settings-backup) and
++// "package|activity|user serial" and a page break as "#page" ("#page shuffle" when its page
++// shuffles; a first line "#first shuffle" does that for the first page). Backups (settings-backup) and
 +// launcher profiles carry it.
 +// Upstream files only get small hooks: Constants (the action), GestureHelper (runs it), HomeUI
 +// (quick menu item), SettingsFragment (the row).
@@ -175,11 +183,14 @@ index 0000000..5804059
 +import androidx.compose.foundation.layout.Row
 +import androidx.compose.foundation.layout.Spacer
 +import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxHeight
 +import androidx.compose.foundation.layout.fillMaxWidth
 +import androidx.compose.foundation.layout.height
 +import androidx.compose.foundation.layout.padding
 +import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.layout.width
 +import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.shape.CircleShape
 +import androidx.compose.foundation.shape.RoundedCornerShape
 +import androidx.compose.foundation.verticalScroll
 +import androidx.compose.material.icons.Icons
@@ -188,6 +199,7 @@ index 0000000..5804059
 +import androidx.compose.material.icons.rounded.DragHandle
 +import androidx.compose.material.icons.rounded.KeyboardArrowDown
 +import androidx.compose.material.icons.rounded.KeyboardArrowUp
++import androidx.compose.material.icons.rounded.Shuffle
 +import androidx.compose.material3.Icon
 +import androidx.compose.material3.Text
 +import androidx.compose.material3.TextButton
@@ -240,19 +252,34 @@ index 0000000..5804059
 +import java.text.Collator
 +import kotlin.math.abs
 +import kotlin.math.roundToInt
++import kotlin.random.Random
 +
 +object ToolsList {
 +    const val KEY = "TOOLS_LIST"
 +
 +    /** The tools area of the sheet is at most this tall; a longer list gets pages. */
 +    private val LIST_MAX_HEIGHT = 360.dp
++    private const val MAX_DOTS = 10
 +
 +    /** A line of the stored list: a tool, or a page break between tools. */
 +    sealed interface Item
 +
-+    /** Starts a new page in the Tools sheet. */
-+    data object PageBreak : Item {
-+        const val LINE = "#page"
++    /** Starts a new page in the Tools sheet. [shuffle]: that page's tools come in a new random order every time the sheet opens. */
++    data class PageBreak(val shuffle: Boolean = false) : Item {
++        fun encode() = if (shuffle) "$LINE $SHUFFLE" else LINE
++
++        companion object {
++            const val LINE = "#page"
++            const val SHUFFLE = "shuffle"
++            /** First line of the list when the first page (which has no page break) shuffles. */
++            const val FIRST_SHUFFLE_LINE = "#first $SHUFFLE"
++
++            fun decode(line: String): PageBreak? = when (line) {
++                LINE -> PageBreak(false)
++                "$LINE $SHUFFLE" -> PageBreak(true)
++                else -> null
++            }
++        }
 +    }
 +
 +    /** One tool: an app's launcher activity for one Android user (owner, work profile, ...). */
@@ -268,37 +295,57 @@ index 0000000..5804059
 +        }
 +    }
 +
++    /** The stored list: [items] in display order, and whether the first page shuffles. */
++    class Stored(val firstShuffle: Boolean, val items: List<Item>)
++
 +    /** Tools and page breaks in display order. A tool listed twice counts once. */
-+    fun readItems(context: Context): List<Item> {
++    fun readStored(context: Context): Stored {
 +        val seen = HashSet<Entry>()
-+        return (Prefs(context).sharedPrefs.getString(KEY, "") ?: "").lines().mapNotNull { raw ->
++        var firstShuffle = false
++        val items = (Prefs(context).sharedPrefs.getString(KEY, "") ?: "").lines().mapNotNull { raw ->
 +            val line = raw.trim()
-+            if (line == PageBreak.LINE) PageBreak else Entry.decode(line)?.takeIf { seen.add(it) }
++            if (line == PageBreak.FIRST_SHUFFLE_LINE) { firstShuffle = true; null }
++            else PageBreak.decode(line) ?: Entry.decode(line)?.takeIf { seen.add(it) }
 +        }
++        return Stored(firstShuffle, items)
 +    }
 +
 +    /** The tools in display order. */
-+    fun read(context: Context): List<Entry> = readItems(context).filterIsInstance<Entry>()
++    fun read(context: Context): List<Entry> = readStored(context).items.filterIsInstance<Entry>()
 +
-+    private fun writeItems(context: Context, items: List<Item>) =
++    private fun writeStored(context: Context, stored: Stored) =
 +        Prefs(context).sharedPrefs.edit {
-+            putString(KEY, items.joinToString("\n") { if (it is Entry) it.encode() else PageBreak.LINE })
++            val lines = ArrayList<String>()
++            if (stored.firstShuffle) lines.add(PageBreak.FIRST_SHUFFLE_LINE)
++            stored.items.mapTo(lines) { if (it is Entry) it.encode() else (it as PageBreak).encode() }
++            putString(KEY, lines.joinToString("\n"))
 +        }
 +
 +    /**
-+     * The pages of the Tools sheet: [items] cut at every page break, tools resolved with [app]
-+     * (an uninstalled tool is left out), empty pages dropped, and a page with more than
-+     * [maxPerPage] tools split so it always fits the sheet.
++     * The pages of the Tools sheet: the list cut at every page break, tools resolved with [app]
++     * (an uninstalled tool is left out). A page that shuffles gets a random order from [seed]
++     * (one seed per opening, so the order holds while the sheet is open). Two page breaks
++     * together make an empty page, as on Home. A page with more than [maxPerPage] tools is
++     * split so it always fits the sheet.
 +     */
-+    private fun <T> pagesOf(items: List<Item>, maxPerPage: Int, app: (Entry) -> T?): List<List<T>> {
++    private fun <T> pagesOf(stored: Stored, maxPerPage: Int, seed: Long, app: (Entry) -> T?): List<List<T>> {
 +        val pages = ArrayList<List<T>>()
 +        var current = ArrayList<T>()
-+        for (item in items) {
-+            if (item is Entry) app(item)?.let { current.add(it) }
-+            else { pages.add(current); current = ArrayList() }
++        var shuffle = stored.firstShuffle
++        fun close() {
++            val tools = if (shuffle) current.shuffled(Random(seed + pages.size)) else current
++            if (tools.isEmpty()) pages.add(emptyList()) else pages.addAll(tools.chunked(maxPerPage))
 +        }
-+        pages.add(current)
-+        return pages.filter { it.isNotEmpty() }.flatMap { it.chunked(maxPerPage) }
++        for (item in stored.items) {
++            if (item is Entry) app(item)?.let { current.add(it) }
++            else {
++                close()
++                current = ArrayList()
++                shuffle = (item as PageBreak).shuffle
++            }
++        }
++        close()
++        return pages
 +    }
 +
 +    private fun serialOf(context: Context, user: UserHandle): Long =
@@ -331,20 +378,26 @@ index 0000000..5804059
 +        val activity = dialogs.activity
 +        val vm = viewModel(activity) ?: return
 +        dialogs.showSheet {
-+            var items by remember { mutableStateOf(readItems(activity)) }
++            var stored by remember { mutableStateOf(readStored(activity)) }
 +            var arranging by remember { mutableStateOf(false) }
++            // One seed per opening: a shuffled page keeps its order while the sheet is open.
++            val seed = remember { System.nanoTime() }
 +            val appsFlow = remember { vm.getAppList(includeHiddenApps = true, flag = null) }
 +            val apps by appsFlow.collectAsState()
 +            val look = rememberHomeLook()
 +            val maxPerPage = (LIST_MAX_HEIGHT / look.rowHeight).toInt().coerceIn(3, 12)
 +            val byEntry = remember(apps) { candidates(activity, apps).associateBy { entryOf(activity, it) } }
 +            // In your order and pages; an uninstalled tool simply does not show.
-+            val pages = remember(byEntry, items, maxPerPage) { pagesOf(items, maxPerPage) { byEntry[it] } }
++            val pages = remember(byEntry, stored, maxPerPage) { pagesOf(stored, maxPerPage, seed) { byEntry[it] } }
 +            var page by remember { mutableIntStateOf(0) }
 +
 +            SheetTitle(stringResource(R.string.tools_list_title))
-+            if (items.none { it is Entry }) Note(stringResource(R.string.tools_list_empty))
-+            PagedList(pages = pages, rowHeight = look.rowHeight, page = page, onPage = { page = it }) { app ->
++            if (stored.items.none { it is Entry }) Note(stringResource(R.string.tools_list_empty))
++            PagedList(
++                pages = pages, rowHeight = look.rowHeight, page = page, onPage = { page = it },
++                // The page dots sit on the side away from the labels, like Home's page indicator.
++                dotsAtStart = look.textAlign == TextAlign.End
++            ) { app ->
 +                Text(
 +                    text = look.caps(app.label),
 +                    color = Theme.colors.text,
@@ -368,12 +421,12 @@ index 0000000..5804059
 +            }
 +            // Full screen, over this sheet: the same editor Home's Arrange pages uses.
 +            if (arranging) ArrangeDialog(
-+                initial = items,
++                initial = stored,
 +                label = { byEntry[it]?.label ?: it.packageName },
 +                onDismiss = { arranging = false },
 +                onSave = { arranged ->
-+                    writeItems(activity, arranged)
-+                    items = arranged
++                    writeStored(activity, arranged)
++                    stored = arranged
 +                    page = 0
 +                    arranging = false
 +                }
@@ -411,8 +464,9 @@ index 0000000..5804059
 +                        val chosen = picked.map { entryOf(activity, list[it]) }
 +                        val known = list.map { entryOf(activity, it) }.toSet()
 +                        // A tool whose app is not installed right now is not in the picker: keep it.
-+                        val kept = readItems(activity).filter { it !is Entry || it in chosen || it !in known }
-+                        writeItems(activity, kept + chosen.filter { it !in kept })
++                        val before = readStored(activity)
++                        val kept = before.items.filter { it !is Entry || it in chosen || it !in known }
++                        writeStored(activity, Stored(before.firstShuffle, kept + chosen.filter { it !in kept }))
 +                    },
 +                    onDismiss = { dialogs.dismissAll() }
 +                )
@@ -436,12 +490,13 @@ index 0000000..5804059
 +
 +    @Composable
 +    private fun ArrangeDialog(
-+        initial: List<Item>, label: (Entry) -> String,
-+        onDismiss: () -> Unit, onSave: (List<Item>) -> Unit
++        initial: Stored, label: (Entry) -> String,
++        onDismiss: () -> Unit, onSave: (Stored) -> Unit
 +    ) {
 +        val density = LocalDensity.current
-+        val rows = remember { initial.mapIndexed { i, item -> ArrangeRow(i, item) }.toMutableStateList() }
-+        var nextId by remember { mutableIntStateOf(initial.size) }
++        val rows = remember { initial.items.mapIndexed { i, item -> ArrangeRow(i, item) }.toMutableStateList() }
++        var firstShuffle by remember { mutableStateOf(initial.firstShuffle) }
++        var nextId by remember { mutableIntStateOf(initial.items.size) }
 +        var dragIndex by remember { mutableStateOf<Int?>(null) }
 +        var dragOffset by remember { mutableFloatStateOf(0f) }
 +        var scrollToEndRequest by remember { mutableIntStateOf(0) }
@@ -459,17 +514,38 @@ index 0000000..5804059
 +                tick()
 +            }
 +        }
-+        // For each place a page can start (0 = the top, i + 1 = after divider row i): its number
-+        // as the Tools sheet shows it, or 0 for an empty page, which the sheet skips. Worked out
-+        // before drawing, so a row that redraws alone still shows the right number.
-+        val pageNumbers = IntArray(rows.size + 1)
++
++        // Worked out before drawing, so a row that redraws alone still shows the right values.
++        // A page with no tools shows an "Empty page" line, as in Home's editor: before the
++        // divider that ends it, or at the very end. Those lines take a row on screen but are not
++        // in [rows], so each row's place on screen ([visual]) can be further down than its index.
++        val emptyBefore = BooleanArray(rows.size) { i -> rows[i].item is PageBreak && (i == 0 || rows[i - 1].item is PageBreak) }
++        val emptyAtEnd = rows.isEmpty() || rows.last().item is PageBreak
++        val visual = IntArray(rows.size)
++        val pageOfDivider = IntArray(rows.size)
 +        run {
-+            var number = 0
-+            for (start in 0..rows.size) {
-+                if (start > 0 && rows[start - 1].item !is PageBreak) continue
-+                val empty = start > rows.lastIndex || rows[start].item is PageBreak
-+                if (!empty) pageNumbers[start] = ++number
++            var extra = 0
++            var pageNumber = 1
++            for (i in rows.indices) {
++                if (emptyBefore[i]) extra++
++                visual[i] = i + extra
++                if (rows[i].item is PageBreak) pageOfDivider[i] = ++pageNumber
 +            }
++        }
++        val lastVisual = (rows.size - 1) + emptyBefore.count { it } + if (emptyAtEnd) 1 else 0
++        /**
++         * The index a row dragged from [from] to screen row [target] should move to: that of the
++         * row closest to [target]. Dropped on an "Empty page" line, two dividers are equally
++         * close; the one nearer [from] is right, as taking the dragged row out shifts the rest.
++         */
++        fun rowAtVisual(target: Int, from: Int): Int {
++            var best = from
++            for (j in rows.indices) {
++                val d = abs(visual[j] - target)
++                val bestD = abs(visual[best] - target)
++                if (d < bestD || (d == bestD && abs(j - from) < abs(best - from))) best = j
++            }
++            return best
 +        }
 +
 +        LaunchedEffect(scrollToEndRequest) {
@@ -490,7 +566,7 @@ index 0000000..5804059
 +                ) {
 +                    HeaderAction(stringResource(R.string.cancel)) { onDismiss() }
 +                    Text(text = stringResource(R.string.tools_list_arrange_title), style = SettingsTheme.typography.title, color = textColor)
-+                    HeaderAction(stringResource(R.string.btn_save)) { onSave(rows.map { it.item }) }
++                    HeaderAction(stringResource(R.string.btn_save)) { onSave(Stored(firstShuffle, rows.map { it.item })) }
 +                }
 +                Text(
 +                    text = stringResource(R.string.tools_list_arrange_hint),
@@ -505,18 +581,24 @@ index 0000000..5804059
 +                        .fillMaxWidth()
 +                        .verticalScroll(scrollState)
 +                ) {
-+                    PageLine(text = pageName(pageNumbers[0]), height = rowHeight)
++                    PageLine(
++                        text = stringResource(R.string.tools_list_page, 1), height = rowHeight,
++                        shuffle = firstShuffle, onShuffle = { firstShuffle = !firstShuffle; tick() }
++                    )
 +                    rows.forEachIndexed { i, row ->
 +                        val dragging = dragIndex == i
-+                        val offset = if (dragging) dragOffset.coerceIn(-i * rowPx, (rows.lastIndex - i) * rowPx) else 0f
++                        val offset = if (dragging) dragOffset.coerceIn(-visual[i] * rowPx, (lastVisual - visual[i]) * rowPx) else 0f
 +                        val onDragStart = { dragIndex = i; dragOffset = 0f }
 +                        val onDrag = { amount: Float -> dragOffset += amount }
 +                        val onDragEnd = {
 +                            val from = dragIndex
-+                            if (from != null) moveTo(from, from + (dragOffset / rowPx).roundToInt())
++                            if (from != null && from in rows.indices) {
++                                moveTo(from, rowAtVisual(visual[from] + (dragOffset / rowPx).roundToInt(), from))
++                            }
 +                            dragIndex = null
 +                            dragOffset = 0f
 +                        }
++                        if (emptyBefore[i]) EmptyPageRow(rowHeight)
 +                        key(row.id) {
 +                            val item = row.item
 +                            if (item is Entry) {
@@ -527,11 +609,19 @@ index 0000000..5804059
 +                                    onUp = { moveTo(i, i - 1) }, onDown = { moveTo(i, i + 1) }
 +                                )
 +                            } else {
++                                val shuffle = (item as PageBreak).shuffle
 +                                DividerRow(
-+                                    text = pageName(pageNumbers[i + 1]), height = rowHeight, offsetY = offset, dragging = dragging,
-+                                    canUp = i > 0, canDown = i < rows.lastIndex,
++                                    text = stringResource(R.string.tools_list_page, pageOfDivider[i]),
++                                    height = rowHeight, offsetY = offset, dragging = dragging,
++                                    canUp = i > 0, canDown = i < rows.lastIndex, shuffle = shuffle,
 +                                    onDragStart = onDragStart, onDrag = onDrag, onDragEnd = onDragEnd,
 +                                    onUp = { moveTo(i, i - 1) }, onDown = { moveTo(i, i + 1) },
++                                    onShuffle = {
++                                        if (i in rows.indices) {
++                                            rows[i] = ArrangeRow(row.id, PageBreak(!shuffle))
++                                            tick()
++                                        }
++                                    },
 +                                    onRemove = {
 +                                        if (i in rows.indices) {
 +                                            rows.removeAt(i)
@@ -542,6 +632,7 @@ index 0000000..5804059
 +                            }
 +                        }
 +                    }
++                    if (emptyAtEnd) EmptyPageRow(rowHeight)
 +                }
 +
 +                Row(
@@ -551,7 +642,7 @@ index 0000000..5804059
 +                    horizontalArrangement = Arrangement.spacedBy(12.dp)
 +                ) {
 +                    FooterButton(text = stringResource(R.string.tools_list_add_page), enabled = true, modifier = Modifier.weight(1f)) {
-+                        rows.add(ArrangeRow(nextId++, PageBreak)) // new last page; drag it up to fill it
++                        rows.add(ArrangeRow(nextId++, PageBreak())) // new empty last page; drag it up to fill it
 +                        tick()
 +                        scrollToEndRequest++
 +                    }
@@ -581,11 +672,6 @@ index 0000000..5804059
 +        }
 +    }
 +
-+    /** "Page 2", or "Empty page" for [number] 0. */
-+    @Composable
-+    private fun pageName(number: Int): String =
-+        if (number > 0) stringResource(R.string.tools_list_page, number) else stringResource(R.string.tools_list_empty_page)
-+
 +    @Composable
 +    private fun HeaderAction(text: String, onClick: () -> Unit) {
 +        Text(
@@ -614,12 +700,41 @@ index 0000000..5804059
 +
 +    /** The first page's heading; later pages are headed by their [DividerRow]. */
 +    @Composable
-+    private fun PageLine(text: String, height: Dp) {
++    private fun PageLine(text: String, height: Dp, shuffle: Boolean, onShuffle: () -> Unit) {
 +        val color = Theme.colors.text.copy(alpha = 0.6f)
 +        Row(modifier = Modifier.fillMaxWidth().height(height), verticalAlignment = Alignment.CenterVertically) {
 +            Text(text = text, style = SettingsTheme.typography.item, color = color, maxLines = 1)
 +            Spacer(Modifier.size(8.dp))
 +            Box(Modifier.weight(1f).height(1.dp).background(color))
++            ShuffleIcon(Theme.colors.text, shuffle, onShuffle)
++        }
++    }
++
++    /** Stands for a page with no tools (two dividers together, or a divider at the top or bottom). */
++    @Composable
++    private fun EmptyPageRow(height: Dp) {
++        Box(modifier = Modifier.fillMaxWidth().height(height).padding(start = 44.dp), contentAlignment = Alignment.CenterStart) {
++            Text(
++                text = stringResource(R.string.tools_list_empty_page),
++                style = SettingsTheme.typography.item, color = Theme.colors.text.copy(alpha = 0.5f), maxLines = 1
++            )
++        }
++    }
++
++    /** Shuffle switch of a page: solid when on, faint when off. */
++    @Composable
++    private fun ShuffleIcon(tint: Color, on: Boolean, onClick: () -> Unit) {
++        Box(
++            modifier = Modifier
++                .size(40.dp)
++                .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) { onClick() },
++            contentAlignment = Alignment.Center
++        ) {
++            Icon(
++                imageVector = Icons.Rounded.Shuffle,
++                contentDescription = stringResource(if (on) R.string.tools_list_shuffle_on else R.string.tools_list_shuffle_off),
++                tint = tint.copy(alpha = if (on) 1f else 0.3f)
++            )
 +        }
 +    }
 +
@@ -640,8 +755,9 @@ index 0000000..5804059
 +    @Composable
 +    private fun DividerRow(
 +        text: String, height: Dp, offsetY: Float, dragging: Boolean, canUp: Boolean, canDown: Boolean,
++        shuffle: Boolean,
 +        onDragStart: () -> Unit, onDrag: (Float) -> Unit, onDragEnd: () -> Unit,
-+        onUp: () -> Unit, onDown: () -> Unit, onRemove: () -> Unit
++        onUp: () -> Unit, onDown: () -> Unit, onShuffle: () -> Unit, onRemove: () -> Unit
 +    ) {
 +        val textColor = Theme.colors.text
 +        val bg = Theme.colors.background
@@ -665,6 +781,7 @@ index 0000000..5804059
 +            Text(text = text, style = SettingsTheme.typography.item, color = fg, maxLines = 1)
 +            Spacer(Modifier.size(8.dp))
 +            Box(Modifier.weight(1f).height(2.dp).background(fg))
++            ShuffleIcon(fg, shuffle, onShuffle)
 +            SmallIcon(Icons.Rounded.KeyboardArrowUp, fg, canUp, onUp)
 +            SmallIcon(Icons.Rounded.KeyboardArrowDown, fg, canDown, onDown)
 +            SmallIcon(Icons.Rounded.Close, fg, true, onRemove)
@@ -754,13 +871,15 @@ index 0000000..5804059
 +    }
 +
 +    /**
-+     * Shows one of [pages] at a time, in rows of [rowHeight]. A vertical swipe or the ▲ ▼ buttons
-+     * jump a whole page at once, with no scrolling animation (e-ink friendly). The height is the
-+     * tallest page's on every page, so the sheet never jumps.
++     * Shows one of [pages] at a time, in rows of [rowHeight]. A vertical swipe jumps a whole page
++     * at once, with no scrolling animation (e-ink friendly). The height is the tallest page's on
++     * every page, so the sheet never jumps. With more than one page, a column of small dim dots
++     * at the side shows where you are (at the start when [dotsAtStart]); tapping it goes to the
++     * next page and wraps around.
 +     */
 +    @Composable
 +    private fun <T> PagedList(
-+        pages: List<List<T>>, rowHeight: Dp, page: Int, onPage: (Int) -> Unit,
++        pages: List<List<T>>, rowHeight: Dp, page: Int, onPage: (Int) -> Unit, dotsAtStart: Boolean,
 +        row: @Composable (item: T) -> Unit
 +    ) {
 +        if (pages.isEmpty()) return
@@ -768,9 +887,10 @@ index 0000000..5804059
 +        val current = page.coerceIn(0, count - 1)
 +        val latestCurrent by rememberUpdatedState(current)
 +        val latestOnPage by rememberUpdatedState(onPage)
-+        val rows = pages.maxOf { it.size }
++        // An all-empty set of pages still gets one row, so the dots have somewhere to be.
++        val rows = pages.maxOf { it.size }.coerceAtLeast(if (count > 1) 1 else 0)
 +        var dragged by remember { mutableFloatStateOf(0f) }
-+        Column(
++        Row(
 +            modifier = Modifier
 +                .fillMaxWidth()
 +                .height(rowHeight * rows)
@@ -789,21 +909,38 @@ index 0000000..5804059
 +                    )
 +                } else Modifier)
 +        ) {
-+            for (item in pages[current]) {
-+                Box(modifier = Modifier.fillMaxWidth().height(rowHeight), contentAlignment = Alignment.CenterStart) {
-+                    row(item)
++            if (count > 1 && dotsAtStart) PageDots(count, current) { onPage((current + 1) % count) }
++            Column(modifier = Modifier.weight(1f)) {
++                for (item in pages[current]) {
++                    Box(modifier = Modifier.fillMaxWidth().height(rowHeight), contentAlignment = Alignment.CenterStart) {
++                        row(item)
++                    }
 +                }
 +            }
++            if (count > 1 && !dotsAtStart) PageDots(count, current) { onPage((current + 1) % count) }
 +        }
-+        if (count > 1) {
-+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-+                SheetButton("▲", enabled = current > 0) { onPage(current - 1) }
-+                Text("${current + 1} / $count", style = SettingsTheme.typography.item, color = Theme.colors.text,
-+                    modifier = Modifier.padding(horizontal = 12.dp))
-+                SheetButton("▼", enabled = current < count - 1) { onPage(current + 1) }
++        Spacer(Modifier.height(4.dp))
++    }
++
++    /** Home-style page dots, small and dim. Past [MAX_DOTS] pages a faint "3/14" instead. */
++    @Composable
++    private fun PageDots(count: Int, current: Int, onNext: () -> Unit) {
++        val color = Theme.colors.text
++        Column(
++            modifier = Modifier
++                .width(28.dp)
++                .fillMaxHeight()
++                .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) { onNext() },
++            verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
++            horizontalAlignment = Alignment.CenterHorizontally
++        ) {
++            if (count <= MAX_DOTS) {
++                repeat(count) { i ->
++                    Box(Modifier.size(5.dp).background(color.copy(alpha = if (i == current) 0.75f else 0.2f), CircleShape))
++                }
++            } else {
++                Text("${current + 1}/$count", style = SettingsTheme.typography.body, color = color.copy(alpha = 0.5f), maxLines = 1)
 +            }
-+        } else {
-+            Spacer(Modifier.height(4.dp))
 +        }
 +    }
 +
@@ -857,10 +994,10 @@ index 0000000..5804059
 +}
 diff --git a/app/src/main/res/values/strings_tools_list.xml b/app/src/main/res/values/strings_tools_list.xml
 new file mode 100644
-index 0000000..a564219
+index 0000000..e12d6eb
 --- /dev/null
 +++ b/app/src/main/res/values/strings_tools_list.xml
-@@ -0,0 +1,22 @@
+@@ -0,0 +1,24 @@
 +<?xml version="1.0" encoding="utf-8"?>
 +<!-- inkOS-Patcher: tools-list patch. Kept out of strings.xml so upstream edits never conflict.
 +     The trailing star marks buttons added by inkOS-Patcher; the action name in gesture pickers
@@ -874,11 +1011,13 @@ index 0000000..a564219
 +    <string name="tools_list_edit_title">Tools: pick apps</string>
 +    <string name="tools_list_arrange">Arrange</string>
 +    <string name="tools_list_arrange_title">Arrange tools</string>
-+    <string name="tools_list_arrange_hint">Drag a divider to move tools between pages, or tap its arrows. Drag a tool by its handle to reorder it. An empty page is skipped.</string>
++    <string name="tools_list_arrange_hint">Drag a divider to move tools between pages, or tap its arrows. Drag a tool by its handle to reorder it. Tap a page\'s shuffle icon to mix its tools every time Tools opens.</string>
 +    <string name="tools_list_page">Page %1$d</string>
 +    <string name="tools_list_empty_page">Empty page</string>
 +    <string name="tools_list_add_page">+ Add page</string>
 +    <string name="tools_list_even">Even split</string>
++    <string name="tools_list_shuffle_on">Shuffle this page: on</string>
++    <string name="tools_list_shuffle_off">Shuffle this page: off</string>
 +    <string name="tools_list_loading">Loading apps…</string>
 +    <string name="tools_list_settings_title">Tools List ✦</string>
 +    <string name="desc_tools_list">Apps kept within reach, also while the App Drawer is off. Open it with the Tools gesture action or the quick menu (pinch)</string>
