@@ -1,4 +1,4 @@
-From 18bdf08337f2e1c2f12d930141406f8084650b6f Mon Sep 17 00:00:00 2001
+From d46c4bbc06e5488a21cabb0aa584cb1482d710dc Mon Sep 17 00:00:00 2001
 From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 19:10:10 +0000
 Subject: [PATCH] Tools: a short list of set-aside apps on a gesture or the
@@ -18,16 +18,22 @@ calendar, clock, ...) without a Home slot and without the app drawer.
   font, size, caps and alignment (no icons), in your order; a tap
   launches one. No search and no way to the other apps. Works while the
   App Drawer is Off, and for hidden apps.
-- Longer lists are paged, not scrolled: a swipe or the ▲ ▼ buttons jump
-  a whole page with no animation and the sheet keeps its height (e-ink
+- The list has pages, not scrolling: a swipe or the ▲ ▼ buttons jump a
+  whole page with no animation and the sheet keeps its height (e-ink
   friendly). Taps have no ripple.
-- "Reorder" moves tools up and down; new tools go to the end.
+- "Arrange" sets the order and the pages, as Home's Arrange pages does
+  for Home: tools and page breaks in one list, each moved with ▲ ▼;
+  "+ Page break" adds one, ✕ removes one. Every page holds as many
+  tools as you like. Without page breaks the pages fill by themselves;
+  a page with more tools than fit the sheet is split. New tools go to
+  the end.
 - "Edit list" in the sheet, and Settings > App Drawer > "Tools List ✦",
   pick the apps (real launcher apps of any Android user; not shortcuts
   or inkOS's own screens). Both go through PatcherLock.guard, so while
   the drawer is locked, changing the list needs the unlock.
-- Stored as TOOLS_LIST in the main prefs (one
-  "package|activity|user serial" per line, in display order). Stock inkOS falls back to a
+- Stored as TOOLS_LIST in the main prefs: one line per item in display
+  order, a tool as "package|activity|user serial", a page break as
+  "#page". Stock inkOS falls back to a
   gesture's default for the unknown action name, so backups stay safe.
 
 Sits on the app-drawer-toggle patch (for the lock). Logic lives in
@@ -41,9 +47,9 @@ Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
  .../gezimos/inkos/ui/SettingsFragment.kt      |   1 +
  .../gezimos/inkos/ui/compose/GestureHelper.kt |   1 +
  .../github/gezimos/inkos/ui/compose/HomeUI.kt |   1 +
- .../gezimos/inkos/ui/tools/ToolsList.kt       | 388 ++++++++++++++++++
- .../main/res/values/strings_tools_list.xml    |  18 +
- 6 files changed, 415 insertions(+), 2 deletions(-)
+ .../gezimos/inkos/ui/tools/ToolsList.kt       | 439 ++++++++++++++++++
+ .../main/res/values/strings_tools_list.xml    |  21 +
+ 6 files changed, 469 insertions(+), 2 deletions(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
  create mode 100644 app/src/main/res/values/strings_tools_list.xml
 
@@ -123,10 +129,10 @@ index c82a0ba..0c15472 100644
              title = stringResource(R.string.inkos_settings),
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
 new file mode 100644
-index 0000000..6f59bed
+index 0000000..d227781
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
-@@ -0,0 +1,388 @@
+@@ -0,0 +1,439 @@
 +package com.github.gezimos.inkos.ui.tools
 +
 +// inkOS-Patcher: tools-list patch.
@@ -137,13 +143,17 @@ index 0000000..6f59bed
 +// both open the same bottom sheet. It shows the tools as plain labels in Home's own font, size,
 +// caps and alignment (no icons), in the order you gave them. Tapping one launches it. It works
 +// while the App Drawer is Off, and it has no search and no way to the other apps.
-+// Longer lists are paged, not scrolled ([PagedList]): a swipe or the ▲ ▼ buttons jump a whole
-+// page at once with no animation, which suits e-ink.
++// The list has pages, not scrolling ([PagedList]): a swipe or the ▲ ▼ buttons jump a whole page
++// at once with no animation, which suits e-ink. "Arrange" sets the order and the pages: tools
++// and page breaks in one list, each moved up or down, so every page holds as many tools as you
++// like (as Home's Arrange pages does for Home). Without page breaks the pages fill up by
++// themselves; a page with more tools than fit is split.
 +// "Edit list" (in the sheet, or Settings > App Drawer > "Tools List ✦") picks the apps and goes
 +// through PatcherLock.guard, so while the drawer is locked it needs the unlock (otherwise it
-+// would be a way around the lock). "Reorder" moves tools up and down.
-+// Stored in the main prefs as [KEY] (one "package|activity|user serial" per line, in display
-+// order), so backups (settings-backup) and launcher profiles carry it.
++// would be a way around the lock).
++// Stored in the main prefs as [KEY]: one line per item in display order, a tool as
++// "package|activity|user serial" and a page break as "#page". Backups (settings-backup) and
++// launcher profiles carry it.
 +// Upstream files only get small hooks: Constants (the action), GestureHelper (runs it), HomeUI
 +// (quick menu item), SettingsFragment (the row).
 +
@@ -210,11 +220,19 @@ index 0000000..6f59bed
 +
 +    /** The tools area of the sheet is at most this tall; a longer list gets pages. */
 +    private val LIST_MAX_HEIGHT = 360.dp
-+    private const val REORDER_PER_PAGE = 6
-+    private val REORDER_ROW_HEIGHT = 48.dp
++    private const val ARRANGE_PER_PAGE = 6
++    private val ARRANGE_ROW_HEIGHT = 48.dp
++
++    /** A line of the stored list: a tool, or a page break between tools. */
++    sealed interface Item
++
++    /** Starts a new page in the Tools sheet. */
++    data object PageBreak : Item {
++        const val LINE = "#page"
++    }
 +
 +    /** One tool: an app's launcher activity for one Android user (owner, work profile, ...). */
-+    data class Entry(val packageName: String, val activityClass: String, val userSerial: Long) {
++    data class Entry(val packageName: String, val activityClass: String, val userSerial: Long) : Item {
 +        fun encode() = "$packageName|$activityClass|$userSerial"
 +
 +        companion object {
@@ -226,12 +244,38 @@ index 0000000..6f59bed
 +        }
 +    }
 +
-+    /** The tools in display order. */
-+    fun read(context: Context): List<Entry> =
-+        (Prefs(context).sharedPrefs.getString(KEY, "") ?: "").lines().mapNotNull { Entry.decode(it.trim()) }.distinct()
++    /** Tools and page breaks in display order. A tool listed twice counts once. */
++    fun readItems(context: Context): List<Item> {
++        val seen = HashSet<Entry>()
++        return (Prefs(context).sharedPrefs.getString(KEY, "") ?: "").lines().mapNotNull { raw ->
++            val line = raw.trim()
++            if (line == PageBreak.LINE) PageBreak else Entry.decode(line)?.takeIf { seen.add(it) }
++        }
++    }
 +
-+    private fun write(context: Context, entries: List<Entry>) =
-+        Prefs(context).sharedPrefs.edit { putString(KEY, entries.distinct().joinToString("\n") { it.encode() }) }
++    /** The tools in display order. */
++    fun read(context: Context): List<Entry> = readItems(context).filterIsInstance<Entry>()
++
++    private fun writeItems(context: Context, items: List<Item>) =
++        Prefs(context).sharedPrefs.edit {
++            putString(KEY, items.joinToString("\n") { if (it is Entry) it.encode() else PageBreak.LINE })
++        }
++
++    /**
++     * The pages of the Tools sheet: [items] cut at every page break, tools resolved with [app]
++     * (an uninstalled tool is left out), empty pages dropped, and a page with more than
++     * [maxPerPage] tools split so it always fits the sheet.
++     */
++    private fun <T> pagesOf(items: List<Item>, maxPerPage: Int, app: (Entry) -> T?): List<List<T>> {
++        val pages = ArrayList<List<T>>()
++        var current = ArrayList<T>()
++        for (item in items) {
++            if (item is Entry) app(item)?.let { current.add(it) }
++            else { pages.add(current); current = ArrayList() }
++        }
++        pages.add(current)
++        return pages.filter { it.isNotEmpty() }.flatMap { it.chunked(maxPerPage) }
++    }
 +
 +    private fun serialOf(context: Context, user: UserHandle): Long =
 +        try { (context.getSystemService(Context.USER_SERVICE) as UserManager).getSerialNumberForUser(user) } catch (_: Exception) { 0L }
@@ -262,22 +306,22 @@ index 0000000..6f59bed
 +    private fun showTools(dialogs: ComposeDialogManager) {
 +        val activity = dialogs.activity
 +        val vm = viewModel(activity) ?: return
-+        val entries = read(activity)
++        val items = readItems(activity)
 +        dialogs.showSheet {
 +            val appsFlow = remember { vm.getAppList(includeHiddenApps = true, flag = null) }
 +            val apps by appsFlow.collectAsState()
-+            // In your order; an uninstalled tool simply does not show.
-+            val tools = remember(apps, entries) {
-+                val byEntry = candidates(activity, apps).associateBy { entryOf(activity, it) }
-+                entries.mapNotNull { byEntry[it] }
-+            }
 +            val look = rememberHomeLook()
++            val maxPerPage = (LIST_MAX_HEIGHT / look.rowHeight).toInt().coerceIn(3, 12)
++            // In your order and pages; an uninstalled tool simply does not show.
++            val pages = remember(apps, items, maxPerPage) {
++                val byEntry = candidates(activity, apps).associateBy { entryOf(activity, it) }
++                pagesOf(items, maxPerPage) { byEntry[it] }
++            }
 +            var page by remember { mutableIntStateOf(0) }
 +
 +            SheetTitle(stringResource(R.string.tools_list_title))
-+            if (entries.isEmpty()) Note(stringResource(R.string.tools_list_empty))
-+            val perPage = (LIST_MAX_HEIGHT / look.rowHeight).toInt().coerceIn(3, 12)
-+            PagedList(items = tools, perPage = perPage, rowHeight = look.rowHeight, page = page, onPage = { page = it }) { _, app ->
++            if (items.none { it is Entry }) Note(stringResource(R.string.tools_list_empty))
++            PagedList(pages = pages, rowHeight = look.rowHeight, page = page, onPage = { page = it }) { app ->
 +                Text(
 +                    text = look.caps(app.label),
 +                    color = Theme.colors.text,
@@ -293,9 +337,9 @@ index 0000000..6f59bed
 +                )
 +            }
 +            Row(modifier = Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.End) {
-+                if (tools.size > 1) SheetButton(stringResource(R.string.tools_list_reorder)) {
++                if (pages.sumOf { it.size } > 1) SheetButton(stringResource(R.string.tools_list_arrange)) {
 +                    dialogs.dismissAll()
-+                    activity.window.decorView.post { showReorder(dialogs) }
++                    activity.window.decorView.post { showArrange(dialogs) }
 +                }
 +                SheetButton(stringResource(R.string.tools_list_edit)) {
 +                    dialogs.dismissAll()
@@ -331,12 +375,12 @@ index 0000000..6f59bed
 +                    items = list.map { it.label },
 +                    initialChecked = BooleanArray(list.size) { entryOf(activity, list[it]) in current },
 +                    onConfirm = { picked ->
-+                        // Keep your order for tools that stay; new ones go to the end.
++                        // Keep your order and page breaks for tools that stay; new ones go to the end.
 +                        val chosen = picked.map { entryOf(activity, list[it]) }
 +                        val known = list.map { entryOf(activity, it) }.toSet()
 +                        // A tool whose app is not installed right now is not in the picker: keep it.
-+                        val kept = read(activity).filter { it in chosen || it !in known }
-+                        write(activity, kept + chosen.filter { it !in kept })
++                        val kept = readItems(activity).filter { it !is Entry || it in chosen || it !in known }
++                        writeItems(activity, kept + chosen.filter { it !in kept })
 +                    },
 +                    onDismiss = { dialogs.dismissAll() }
 +                )
@@ -344,37 +388,51 @@ index 0000000..6f59bed
 +        }
 +    }
 +
-+    /** Moves tools up and down. The order is saved on every move. */
-+    private fun showReorder(dialogs: ComposeDialogManager) {
++    /**
++     * Order and pages: tools and page breaks in one list, each moved with ▲ ▼. A page break can
++     * be added (at the end, then moved up) or removed with ✕. Saved on every change.
++     */
++    private fun showArrange(dialogs: ComposeDialogManager) {
 +        val activity = dialogs.activity
 +        val vm = viewModel(activity) ?: return
 +        dialogs.showSheet {
 +            val appsFlow = remember { vm.getAppList(includeHiddenApps = true, flag = null) }
 +            val apps by appsFlow.collectAsState()
 +            val labels = remember(apps) { candidates(activity, apps).associate { entryOf(activity, it) to it.label } }
-+            var order by remember { mutableStateOf(read(activity)) }
++            var order by remember { mutableStateOf(readItems(activity)) }
 +            var page by remember { mutableIntStateOf(0) }
++            fun save(items: List<Item>, show: Int) {
++                order = items
++                writeItems(activity, items)
++                page = show.coerceAtLeast(0) / ARRANGE_PER_PAGE // follow the changed row onto its page
++            }
 +            fun move(from: Int, to: Int) {
 +                if (to !in order.indices) return
-+                order = order.toMutableList().apply { add(to, removeAt(from)) }
-+                write(activity, order)
-+                page = to / REORDER_PER_PAGE // follow the moved tool onto its page
++                save(order.toMutableList().apply { add(to, removeAt(from)) }, to)
 +            }
 +
-+            SheetTitle(stringResource(R.string.tools_list_reorder_title))
-+            PagedList(items = order, perPage = REORDER_PER_PAGE, rowHeight = REORDER_ROW_HEIGHT, page = page, onPage = { page = it }) { index, entry ->
++            SheetTitle(stringResource(R.string.tools_list_arrange_title))
++            Note(stringResource(R.string.tools_list_arrange_note))
++            PagedList(
++                pages = order.withIndex().toList().chunked(ARRANGE_PER_PAGE),
++                rowHeight = ARRANGE_ROW_HEIGHT, page = page, onPage = { page = it }
++            ) { (index, item) ->
 +                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
 +                    Text(
-+                        text = labels[entry] ?: entry.packageName,
++                        text = if (item is Entry) labels[item] ?: item.packageName else stringResource(R.string.tools_list_page_break),
 +                        style = SettingsTheme.typography.item, color = Theme.colors.text,
 +                        maxLines = 1, overflow = TextOverflow.Ellipsis,
 +                        modifier = Modifier.weight(1f)
 +                    )
++                    if (item is PageBreak) SheetButton("✕") {
++                        save(order.filterIndexed { i, _ -> i != index }, index - 1)
++                    }
 +                    SheetButton("▲", enabled = index > 0) { move(index, index - 1) }
 +                    SheetButton("▼", enabled = index < order.lastIndex) { move(index, index + 1) }
 +                }
 +            }
 +            Row(modifier = Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.End) {
++                SheetButton(stringResource(R.string.tools_list_add_page)) { save(order + PageBreak, order.size) }
 +                SheetButton(stringResource(R.string.tools_list_done)) {
 +                    dialogs.dismissAll()
 +                    activity.window.decorView.post { showTools(dialogs) }
@@ -413,27 +471,27 @@ index 0000000..6f59bed
 +    }
 +
 +    /**
-+     * [items] in pages of [perPage] rows of [rowHeight]. A vertical swipe or the ▲ ▼ buttons jump
-+     * a whole page at once, with no scrolling animation (e-ink friendly). The height stays the
-+     * same on every page, so the sheet never jumps. [row] gets the item's index in [items].
++     * Shows one of [pages] at a time, in rows of [rowHeight]. A vertical swipe or the ▲ ▼ buttons
++     * jump a whole page at once, with no scrolling animation (e-ink friendly). The height is the
++     * tallest page's on every page, so the sheet never jumps.
 +     */
 +    @Composable
 +    private fun <T> PagedList(
-+        items: List<T>, perPage: Int, rowHeight: Dp, page: Int, onPage: (Int) -> Unit,
-+        row: @Composable (index: Int, item: T) -> Unit
++        pages: List<List<T>>, rowHeight: Dp, page: Int, onPage: (Int) -> Unit,
++        row: @Composable (item: T) -> Unit
 +    ) {
-+        if (items.isEmpty()) return
-+        val pages = (items.size + perPage - 1) / perPage
-+        val current = page.coerceIn(0, pages - 1)
++        if (pages.isEmpty()) return
++        val count = pages.size
++        val current = page.coerceIn(0, count - 1)
 +        val latestCurrent by rememberUpdatedState(current)
 +        val latestOnPage by rememberUpdatedState(onPage)
-+        val rows = minOf(perPage, items.size)
++        val rows = pages.maxOf { it.size }
 +        var dragged by remember { mutableFloatStateOf(0f) }
 +        Column(
 +            modifier = Modifier
 +                .fillMaxWidth()
 +                .height(rowHeight * rows)
-+                .then(if (pages > 1) Modifier.pointerInput(pages) {
++                .then(if (count > 1) Modifier.pointerInput(count) {
 +                    val threshold = 32.dp.toPx()
 +                    detectVerticalDragGestures(
 +                        onDragStart = { dragged = 0f },
@@ -441,26 +499,25 @@ index 0000000..6f59bed
 +                        onDragEnd = {
 +                            if (abs(dragged) > threshold) {
 +                                // Swipe up = next page, like Home's pages.
-+                                val next = (latestCurrent + if (dragged < 0) 1 else -1).coerceIn(0, pages - 1)
++                                val next = (latestCurrent + if (dragged < 0) 1 else -1).coerceIn(0, count - 1)
 +                                if (next != latestCurrent) latestOnPage(next)
 +                            }
 +                        }
 +                    )
 +                } else Modifier)
 +        ) {
-+            val start = current * perPage
-+            for (i in start until minOf(start + perPage, items.size)) {
++            for (item in pages[current]) {
 +                Box(modifier = Modifier.fillMaxWidth().height(rowHeight), contentAlignment = Alignment.CenterStart) {
-+                    row(i, items[i])
++                    row(item)
 +                }
 +            }
 +        }
-+        if (pages > 1) {
++        if (count > 1) {
 +            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
 +                SheetButton("▲", enabled = current > 0) { onPage(current - 1) }
-+                Text("${current + 1} / $pages", style = SettingsTheme.typography.item, color = Theme.colors.text,
++                Text("${current + 1} / $count", style = SettingsTheme.typography.item, color = Theme.colors.text,
 +                    modifier = Modifier.padding(horizontal = 12.dp))
-+                SheetButton("▼", enabled = current < pages - 1) { onPage(current + 1) }
++                SheetButton("▼", enabled = current < count - 1) { onPage(current + 1) }
 +            }
 +        } else {
 +            Spacer(Modifier.height(4.dp))
@@ -517,10 +574,10 @@ index 0000000..6f59bed
 +}
 diff --git a/app/src/main/res/values/strings_tools_list.xml b/app/src/main/res/values/strings_tools_list.xml
 new file mode 100644
-index 0000000..b6f8e92
+index 0000000..f65217a
 --- /dev/null
 +++ b/app/src/main/res/values/strings_tools_list.xml
-@@ -0,0 +1,18 @@
+@@ -0,0 +1,21 @@
 +<?xml version="1.0" encoding="utf-8"?>
 +<!-- inkOS-Patcher: tools-list patch. Kept out of strings.xml so upstream edits never conflict.
 +     The trailing star marks buttons added by inkOS-Patcher; the action name in gesture pickers
@@ -532,8 +589,11 @@ index 0000000..b6f8e92
 +    <string name="tools_list_empty">No tools yet. Use Edit list to pick the apps you want within reach.</string>
 +    <string name="tools_list_edit">Edit list</string>
 +    <string name="tools_list_edit_title">Tools: pick apps</string>
-+    <string name="tools_list_reorder">Reorder</string>
-+    <string name="tools_list_reorder_title">Tools: order</string>
++    <string name="tools_list_arrange">Arrange</string>
++    <string name="tools_list_arrange_title">Tools: order and pages</string>
++    <string name="tools_list_arrange_note">Move tools and page breaks with ▲ ▼. A page break starts a new page.</string>
++    <string name="tools_list_page_break">— page break —</string>
++    <string name="tools_list_add_page">+ Page break</string>
 +    <string name="tools_list_done">Done</string>
 +    <string name="tools_list_loading">Loading apps…</string>
 +    <string name="tools_list_settings_title">Tools List ✦</string>
