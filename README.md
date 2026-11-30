@@ -84,7 +84,7 @@ Builds [inkOS](https://github.com/gezimos/inkOS) releases with nine extra patche
   | &nbsp;&nbsp;Blur ✦ | **Off**, Light (4 dp), Medium (8 dp), Strong (16 dp): blurs as it fades, sharp again as it lights up. The blur moves in half the fade's time, so it settles first. Android 12 and newer; older phones just fade. |
   | &nbsp;&nbsp;Stays Lit ✦ | 3s, 5s, 10s, **30s**, 1 min, 5 min, 10 min, 30 min: how long it stays lit after a tap or use (Toggle: how long until it fades by itself) |
   | &nbsp;&nbsp;Touch Area ✦ | Widget only, or +8 to +48 dp (**+16 dp**): room left, right and below the widget that also counts as a tap. Never above it, where the apps are. |
-  | &nbsp;&nbsp;Fade ✦ | **Smooth** or Instant (for e-ink) |
+  | &nbsp;&nbsp;Fade ✦ | **Smooth** (0.25 s each way) or Instant (for e-ink) |
 
   | Mode | How it works |
   | --- | --- |

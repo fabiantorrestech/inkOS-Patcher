@@ -1,4 +1,4 @@
-From b5725d61a7cfa1a53d94f01979309c2f98b6e423 Mon Sep 17 00:00:00 2001
+From 30d04c363e73ce45863f077dca64089bb0301c15 Mon Sep 17 00:00:00 2001
 From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 15:16:03 +0000
 Subject: [PATCH] Home: Android widget fades when idle, tap or Touch Area
@@ -24,7 +24,7 @@ Settings > Home (shown when the bottom widget is an Android widget):
 - Fades To: Nothing or 10-90% in steps of 10, or Custom (any 0-100%
   typed in); default 40%. Touch Area: room left, right and below the
   widget (0-48 dp, default 16; Toggle uses at least 8), never above it
-  where the apps are. Fade: Smooth or Instant (e-ink). Blur: Off
+  where the apps are. Fade: Smooth (250 ms each way) or Instant (e-ink). Blur: Off
   (default), Light 4 dp, Medium 8 dp, Strong 16 dp; the blur moves with the
   fade in half its time, so it is fully blurred before the fade ends and
   sharp before the widget is fully lit (Android 12+; older
@@ -46,11 +46,11 @@ skips touches that start on the widget.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  .../gezimos/inkos/ui/SettingsFragment.kt      |   1 +
- .../com/github/gezimos/inkos/ui/WidgetFade.kt | 593 ++++++++++++++++++
+ .../com/github/gezimos/inkos/ui/WidgetFade.kt | 594 ++++++++++++++++++
  .../gezimos/inkos/ui/compose/GestureHelper.kt |   7 +
  .../github/gezimos/inkos/ui/compose/HomeUI.kt |   8 +
  .../main/res/values/strings_widget_fade.xml   |  47 ++
- 5 files changed, 656 insertions(+)
+ 5 files changed, 657 insertions(+)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/WidgetFade.kt
  create mode 100644 app/src/main/res/values/strings_widget_fade.xml
 
@@ -68,10 +68,10 @@ index 730e996..ea2078b 100644
                          title = stringResource(R.string.remove_android_widget), option = "", fontSize = titleFontSize,
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/WidgetFade.kt b/app/src/main/java/com/github/gezimos/inkos/ui/WidgetFade.kt
 new file mode 100644
-index 0000000..049e761
+index 0000000..b61cfdb
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/WidgetFade.kt
-@@ -0,0 +1,593 @@
+@@ -0,0 +1,594 @@
 +package com.github.gezimos.inkos.ui
 +
 +// inkOS-Patcher: widget-fade patch.
@@ -201,7 +201,8 @@ index 0000000..049e761
 +    const val FADE_STYLE_COUNT = 2
 +
 +    const val FADE_IN_MS = 250
-+    const val FADE_OUT_MS = 600
++    /** Same as fading in, so both directions feel alike. */
++    const val FADE_OUT_MS = FADE_IN_MS
 +    /** The blur moves in this share of the fade's time, so it settles before the fade does. */
 +    const val BLUR_TIME_SHARE = 0.5f
 +
