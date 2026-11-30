@@ -100,8 +100,10 @@ Builds [inkOS](https://github.com/gezimos/inkOS) releases with ten extra patches
   | Part | How it works |
   | --- | --- |
   | Open it | Assign the new **Tools** action to any gesture (Settings → Gestures: swipes, double tap, clock or date tap, the bottom shortcuts), or pinch Home and pick **Tools ✦** at the top of the quick menu. |
-  | Use it | A plain list in alphabetical order. Tap a tool to launch it. No search, no way to your other apps. |
-  | Pick the apps | **Edit list** at the bottom of the list, or Settings → App Drawer → **Tools List ✦**. Hidden apps can be tools too. |
+  | Use it | A bottom sheet with plain labels in your Home font, size and alignment (no icons), in your own order. Tap a tool to launch it. No search, no way to your other apps. |
+  | Long lists | Paged instead of scrolled: swipe up or down, or tap ▲ ▼, to jump a whole page at once with no animation (e-ink friendly). |
+  | Pick the apps | **Edit list** at the bottom of the sheet, or Settings → App Drawer → **Tools List ✦**. Hidden apps can be tools too. New tools go to the end. |
+  | Order | **Reorder** at the bottom of the sheet: ▲ ▼ move a tool up or down. |
   | With the drawer off | Tools still opens. While the drawer is off and locked, changing the list needs your unlock, so it can't be used to get around the lock. |
 
   The list is saved in backups and per launcher profile.
@@ -225,7 +227,7 @@ Only the page indicator beside the home apps changes. The bottom "Page Dots" wid
 
 Sits on app-drawer-toggle (doc/adr/0002), for the lock.
 
-- **New file `ui/tools/ToolsList.kt`.** The stored list (`TOOLS_LIST`, one `package|activity|user serial` per line), the Tools sheet, the app picker, the quick menu item and the settings row.
+- **New file `ui/tools/ToolsList.kt`.** The stored list (`TOOLS_LIST`, one `package|activity|user serial` per line, in display order), the Tools sheet (paged list in Home's look), the app picker, Reorder, the quick menu item and the settings row.
 - **New file `res/values/strings_tools_list.xml`.** Its strings.
 - **`Constants.kt`.** The `OpenTools` action and its label (stock inkOS falls back to a gesture's default for an action name it doesn't know, so backups stay safe).
 - **`GestureHelper.kt`, `HomeUI.kt`, `SettingsFragment.kt`.** One line each: run the action, the quick menu item, the Tools List row.

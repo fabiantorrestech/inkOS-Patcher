@@ -1,4 +1,4 @@
-From 6ace614e41aae75d707ca76a296935401ea4898a Mon Sep 17 00:00:00 2001
+From 18bdf08337f2e1c2f12d930141406f8084650b6f Mon Sep 17 00:00:00 2001
 From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 19:10:10 +0000
 Subject: [PATCH] Tools: a short list of set-aside apps on a gesture or the
@@ -14,15 +14,20 @@ calendar, clock, ...) without a Home slot and without the app drawer.
   every gesture picker (swipes, double tap, clock/date tap, the bottom
   shortcuts) next to the other inkOS actions.
 - "Tools ✦" as the first item of the quick menu (pinch on Home).
-- Both open the same sheet: the tools in alphabetical order; a tap
+- Both open the same bottom sheet: the tools as plain labels in Home's
+  font, size, caps and alignment (no icons), in your order; a tap
   launches one. No search and no way to the other apps. Works while the
   App Drawer is Off, and for hidden apps.
+- Longer lists are paged, not scrolled: a swipe or the ▲ ▼ buttons jump
+  a whole page with no animation and the sheet keeps its height (e-ink
+  friendly). Taps have no ripple.
+- "Reorder" moves tools up and down; new tools go to the end.
 - "Edit list" in the sheet, and Settings > App Drawer > "Tools List ✦",
   pick the apps (real launcher apps of any Android user; not shortcuts
   or inkOS's own screens). Both go through PatcherLock.guard, so while
   the drawer is locked, changing the list needs the unlock.
 - Stored as TOOLS_LIST in the main prefs (one
-  "package|activity|user serial" per line). Stock inkOS falls back to a
+  "package|activity|user serial" per line, in display order). Stock inkOS falls back to a
   gesture's default for the unknown action name, so backups stay safe.
 
 Sits on the app-drawer-toggle patch (for the lock). Logic lives in
@@ -36,9 +41,9 @@ Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
  .../gezimos/inkos/ui/SettingsFragment.kt      |   1 +
  .../gezimos/inkos/ui/compose/GestureHelper.kt |   1 +
  .../github/gezimos/inkos/ui/compose/HomeUI.kt |   1 +
- .../gezimos/inkos/ui/tools/ToolsList.kt       | 215 ++++++++++++++++++
- .../main/res/values/strings_tools_list.xml    |  15 ++
- 6 files changed, 239 insertions(+), 2 deletions(-)
+ .../gezimos/inkos/ui/tools/ToolsList.kt       | 388 ++++++++++++++++++
+ .../main/res/values/strings_tools_list.xml    |  18 +
+ 6 files changed, 415 insertions(+), 2 deletions(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
  create mode 100644 app/src/main/res/values/strings_tools_list.xml
 
@@ -118,10 +123,10 @@ index c82a0ba..0c15472 100644
              title = stringResource(R.string.inkos_settings),
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
 new file mode 100644
-index 0000000..4ccb2c6
+index 0000000..6f59bed
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
-@@ -0,0 +1,215 @@
+@@ -0,0 +1,388 @@
 +package com.github.gezimos.inkos.ui.tools
 +
 +// inkOS-Patcher: tools-list patch.
@@ -129,13 +134,16 @@ index 0000000..4ccb2c6
 +// within reach without taking a Home slot and without opening the app drawer:
 +//   - the "Tools" action, assignable to any gesture (Constants.Action.OpenTools), and
 +//   - "Tools ✦" in the quick menu (pinch on Home)
-+// both open the same sheet. Tapping a tool launches it. It works while the App Drawer is Off,
-+// and it has no search and no way to the other apps.
-+// The list is picked with "Edit list" in the sheet or Settings > App Drawer > "Tools List ✦";
-+// both go through PatcherLock.guard, so while the drawer is locked, changing the list needs the
-+// unlock (otherwise it would be a way around the lock).
-+// Stored in the main prefs as [KEY] (one "package|activity|user serial" per line), so backups
-+// (settings-backup) and launcher profiles carry it.
++// both open the same bottom sheet. It shows the tools as plain labels in Home's own font, size,
++// caps and alignment (no icons), in the order you gave them. Tapping one launches it. It works
++// while the App Drawer is Off, and it has no search and no way to the other apps.
++// Longer lists are paged, not scrolled ([PagedList]): a swipe or the ▲ ▼ buttons jump a whole
++// page at once with no animation, which suits e-ink.
++// "Edit list" (in the sheet, or Settings > App Drawer > "Tools List ✦") picks the apps and goes
++// through PatcherLock.guard, so while the drawer is locked it needs the unlock (otherwise it
++// would be a way around the lock). "Reorder" moves tools up and down.
++// Stored in the main prefs as [KEY] (one "package|activity|user serial" per line, in display
++// order), so backups (settings-backup) and launcher profiles carry it.
 +// Upstream files only get small hooks: Constants (the action), GestureHelper (runs it), HomeUI
 +// (quick menu item), SettingsFragment (the row).
 +
@@ -144,26 +152,42 @@ index 0000000..4ccb2c6
 +import android.os.UserHandle
 +import android.os.UserManager
 +import androidx.activity.ComponentActivity
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.gestures.detectVerticalDragGestures
++import androidx.compose.foundation.interaction.MutableInteractionSource
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
 +import androidx.compose.foundation.layout.Column
-+import androidx.compose.foundation.layout.heightIn
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
 +import androidx.compose.foundation.layout.padding
-+import androidx.compose.foundation.rememberScrollState
-+import androidx.compose.foundation.verticalScroll
 +import androidx.compose.material.icons.Icons
 +import androidx.compose.material.icons.rounded.Construction
-+import androidx.compose.material.icons.rounded.Edit
 +import androidx.compose.material3.Text
++import androidx.compose.material3.TextButton
 +import androidx.compose.runtime.Composable
 +import androidx.compose.runtime.collectAsState
 +import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableFloatStateOf
++import androidx.compose.runtime.mutableIntStateOf
 +import androidx.compose.runtime.mutableStateOf
 +import androidx.compose.runtime.remember
++import androidx.compose.runtime.rememberUpdatedState
 +import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
 +import androidx.compose.ui.Modifier
++import androidx.compose.ui.input.pointer.pointerInput
 +import androidx.compose.ui.platform.LocalContext
 +import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.text.font.FontFamily
++import androidx.compose.ui.text.style.TextAlign
++import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.unit.Dp
 +import androidx.compose.ui.unit.TextUnit
 +import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
 +import androidx.core.content.edit
 +import androidx.lifecycle.ViewModelProvider
 +import com.github.gezimos.inkos.MainViewModel
@@ -172,15 +196,22 @@ index 0000000..4ccb2c6
 +import com.github.gezimos.inkos.data.Prefs
 +import com.github.gezimos.inkos.style.SettingsTheme
 +import com.github.gezimos.inkos.style.Theme
++import com.github.gezimos.inkos.style.rememberScreenScale
 +import com.github.gezimos.inkos.ui.compose.SettingsComposable
 +import com.github.gezimos.inkos.ui.dialogs.ComposeDialogManager
 +import com.github.gezimos.inkos.ui.dialogs.MultiChoiceSheet
 +import com.github.gezimos.inkos.ui.dialogs.SheetTitle
 +import com.github.gezimos.inkos.ui.lock.PatcherLock
 +import java.text.Collator
++import kotlin.math.abs
 +
 +object ToolsList {
 +    const val KEY = "TOOLS_LIST"
++
++    /** The tools area of the sheet is at most this tall; a longer list gets pages. */
++    private val LIST_MAX_HEIGHT = 360.dp
++    private const val REORDER_PER_PAGE = 6
++    private val REORDER_ROW_HEIGHT = 48.dp
 +
 +    /** One tool: an app's launcher activity for one Android user (owner, work profile, ...). */
 +    data class Entry(val packageName: String, val activityClass: String, val userSerial: Long) {
@@ -195,11 +226,12 @@ index 0000000..4ccb2c6
 +        }
 +    }
 +
++    /** The tools in display order. */
 +    fun read(context: Context): List<Entry> =
-+        (Prefs(context).sharedPrefs.getString(KEY, "") ?: "").lines().mapNotNull { Entry.decode(it.trim()) }
++        (Prefs(context).sharedPrefs.getString(KEY, "") ?: "").lines().mapNotNull { Entry.decode(it.trim()) }.distinct()
 +
 +    private fun write(context: Context, entries: List<Entry>) =
-+        Prefs(context).sharedPrefs.edit { putString(KEY, entries.joinToString("\n") { it.encode() }) }
++        Prefs(context).sharedPrefs.edit { putString(KEY, entries.distinct().joinToString("\n") { it.encode() }) }
 +
 +    private fun serialOf(context: Context, user: UserHandle): Long =
 +        try { (context.getSystemService(Context.USER_SERVICE) as UserManager).getSerialNumberForUser(user) } catch (_: Exception) { 0L }
@@ -207,7 +239,7 @@ index 0000000..4ccb2c6
 +    private fun entryOf(context: Context, app: AppListItem) =
 +        Entry(app.activityPackage, app.activityClass, serialOf(context, app.user))
 +
-+    /** Apps a tool can be: real launcher apps, not shortcuts or inkOS's own screens. */
++    /** Apps a tool can be: real launcher apps, not shortcuts or inkOS's own screens. A-Z. */
 +    private fun candidates(context: Context, apps: List<AppListItem>): List<AppListItem> {
 +        val collator = Collator.getInstance().apply { strength = Collator.PRIMARY }
 +        return apps.filter {
@@ -234,32 +266,41 @@ index 0000000..4ccb2c6
 +        dialogs.showSheet {
 +            val appsFlow = remember { vm.getAppList(includeHiddenApps = true, flag = null) }
 +            val apps by appsFlow.collectAsState()
-+            // In the list's alphabetical order; an uninstalled tool simply does not show.
++            // In your order; an uninstalled tool simply does not show.
 +            val tools = remember(apps, entries) {
-+                candidates(activity, apps).filter { entryOf(activity, it) in entries }
++                val byEntry = candidates(activity, apps).associateBy { entryOf(activity, it) }
++                entries.mapNotNull { byEntry[it] }
 +            }
++            val look = rememberHomeLook()
++            var page by remember { mutableIntStateOf(0) }
++
 +            SheetTitle(stringResource(R.string.tools_list_title))
-+            Column(modifier = Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
-+                if (entries.isEmpty()) Note(stringResource(R.string.tools_list_empty))
-+                tools.forEach { app ->
-+                    SettingsComposable.SettingsHomeItem(
-+                        title = app.label,
-+                        horizontalPadding = 0.dp, verticalPadding = 8.dp, focusVerticalPadding = 16.dp,
-+                        onClick = {
++            if (entries.isEmpty()) Note(stringResource(R.string.tools_list_empty))
++            val perPage = (LIST_MAX_HEIGHT / look.rowHeight).toInt().coerceIn(3, 12)
++            PagedList(items = tools, perPage = perPage, rowHeight = look.rowHeight, page = page, onPage = { page = it }) { _, app ->
++                Text(
++                    text = look.caps(app.label),
++                    color = Theme.colors.text,
++                    fontFamily = look.fontFamily, fontSize = look.fontSize,
++                    textAlign = look.textAlign, maxLines = 1, overflow = TextOverflow.Ellipsis,
++                    modifier = Modifier
++                        .fillMaxWidth()
++                        // No ripple: an animated press would smear on e-ink.
++                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
 +                            dialogs.dismissAll()
 +                            try { vm.launchApp(app) } catch (_: Exception) {}
 +                        }
-+                    )
-+                }
-+                SettingsComposable.SettingsHomeItem(
-+                    title = stringResource(R.string.tools_list_edit),
-+                    imageVector = Icons.Rounded.Edit,
-+                    horizontalPadding = 0.dp, verticalPadding = 8.dp, focusVerticalPadding = 16.dp,
-+                    onClick = {
-+                        dialogs.dismissAll()
-+                        edit(dialogs)
-+                    }
 +                )
++            }
++            Row(modifier = Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.End) {
++                if (tools.size > 1) SheetButton(stringResource(R.string.tools_list_reorder)) {
++                    dialogs.dismissAll()
++                    activity.window.decorView.post { showReorder(dialogs) }
++                }
++                SheetButton(stringResource(R.string.tools_list_edit)) {
++                    dialogs.dismissAll()
++                    edit(dialogs)
++                }
 +            }
 +        }
 +    }
@@ -289,10 +330,147 @@ index 0000000..4ccb2c6
 +                    title = stringResource(R.string.tools_list_edit_title),
 +                    items = list.map { it.label },
 +                    initialChecked = BooleanArray(list.size) { entryOf(activity, list[it]) in current },
-+                    onConfirm = { picked -> write(activity, picked.map { entryOf(activity, list[it]) }) },
++                    onConfirm = { picked ->
++                        // Keep your order for tools that stay; new ones go to the end.
++                        val chosen = picked.map { entryOf(activity, list[it]) }
++                        val known = list.map { entryOf(activity, it) }.toSet()
++                        // A tool whose app is not installed right now is not in the picker: keep it.
++                        val kept = read(activity).filter { it in chosen || it !in known }
++                        write(activity, kept + chosen.filter { it !in kept })
++                    },
 +                    onDismiss = { dialogs.dismissAll() }
 +                )
 +            }
++        }
++    }
++
++    /** Moves tools up and down. The order is saved on every move. */
++    private fun showReorder(dialogs: ComposeDialogManager) {
++        val activity = dialogs.activity
++        val vm = viewModel(activity) ?: return
++        dialogs.showSheet {
++            val appsFlow = remember { vm.getAppList(includeHiddenApps = true, flag = null) }
++            val apps by appsFlow.collectAsState()
++            val labels = remember(apps) { candidates(activity, apps).associate { entryOf(activity, it) to it.label } }
++            var order by remember { mutableStateOf(read(activity)) }
++            var page by remember { mutableIntStateOf(0) }
++            fun move(from: Int, to: Int) {
++                if (to !in order.indices) return
++                order = order.toMutableList().apply { add(to, removeAt(from)) }
++                write(activity, order)
++                page = to / REORDER_PER_PAGE // follow the moved tool onto its page
++            }
++
++            SheetTitle(stringResource(R.string.tools_list_reorder_title))
++            PagedList(items = order, perPage = REORDER_PER_PAGE, rowHeight = REORDER_ROW_HEIGHT, page = page, onPage = { page = it }) { index, entry ->
++                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
++                    Text(
++                        text = labels[entry] ?: entry.packageName,
++                        style = SettingsTheme.typography.item, color = Theme.colors.text,
++                        maxLines = 1, overflow = TextOverflow.Ellipsis,
++                        modifier = Modifier.weight(1f)
++                    )
++                    SheetButton("▲", enabled = index > 0) { move(index, index - 1) }
++                    SheetButton("▼", enabled = index < order.lastIndex) { move(index, index + 1) }
++                }
++            }
++            Row(modifier = Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.End) {
++                SheetButton(stringResource(R.string.tools_list_done)) {
++                    dialogs.dismissAll()
++                    activity.window.decorView.post { showTools(dialogs) }
++                }
++            }
++        }
++    }
++
++    // ---------------------------------------------------------------- pieces
++
++    /** How Home draws its app names, so the tools look the same. */
++    private class HomeLook(
++        val fontFamily: FontFamily, val fontSize: TextUnit, val rowHeight: Dp,
++        val textAlign: TextAlign, val caps: (String) -> String
++    )
++
++    @Composable
++    private fun rememberHomeLook(): HomeLook {
++        val context = LocalContext.current
++        val scale = rememberScreenScale()
++        return remember(context, scale) {
++            val prefs = Prefs(context)
++            val typeface = try { prefs.appsFont.getFont(context, prefs.getCustomFontPathForContext("apps")) } catch (_: Exception) { null }
++            val size = prefs.appSize * scale
++            val allCaps = prefs.allCapsApps
++            val smallCaps = prefs.smallCapsApps
++            HomeLook(
++                fontFamily = if (typeface != null) FontFamily(typeface) else FontFamily.Default,
++                fontSize = size.sp,
++                // Room for one line of text plus the same kind of gap Home leaves between apps.
++                rowHeight = (size * 1.9f).dp,
++                textAlign = when (prefs.homeAlignment) { 1 -> TextAlign.Center; 2 -> TextAlign.End; else -> TextAlign.Start },
++                caps = { label -> if (allCaps) label.uppercase() else if (smallCaps) label.lowercase() else label }
++            )
++        }
++    }
++
++    /**
++     * [items] in pages of [perPage] rows of [rowHeight]. A vertical swipe or the ▲ ▼ buttons jump
++     * a whole page at once, with no scrolling animation (e-ink friendly). The height stays the
++     * same on every page, so the sheet never jumps. [row] gets the item's index in [items].
++     */
++    @Composable
++    private fun <T> PagedList(
++        items: List<T>, perPage: Int, rowHeight: Dp, page: Int, onPage: (Int) -> Unit,
++        row: @Composable (index: Int, item: T) -> Unit
++    ) {
++        if (items.isEmpty()) return
++        val pages = (items.size + perPage - 1) / perPage
++        val current = page.coerceIn(0, pages - 1)
++        val latestCurrent by rememberUpdatedState(current)
++        val latestOnPage by rememberUpdatedState(onPage)
++        val rows = minOf(perPage, items.size)
++        var dragged by remember { mutableFloatStateOf(0f) }
++        Column(
++            modifier = Modifier
++                .fillMaxWidth()
++                .height(rowHeight * rows)
++                .then(if (pages > 1) Modifier.pointerInput(pages) {
++                    val threshold = 32.dp.toPx()
++                    detectVerticalDragGestures(
++                        onDragStart = { dragged = 0f },
++                        onVerticalDrag = { change, amount -> change.consume(); dragged += amount },
++                        onDragEnd = {
++                            if (abs(dragged) > threshold) {
++                                // Swipe up = next page, like Home's pages.
++                                val next = (latestCurrent + if (dragged < 0) 1 else -1).coerceIn(0, pages - 1)
++                                if (next != latestCurrent) latestOnPage(next)
++                            }
++                        }
++                    )
++                } else Modifier)
++        ) {
++            val start = current * perPage
++            for (i in start until minOf(start + perPage, items.size)) {
++                Box(modifier = Modifier.fillMaxWidth().height(rowHeight), contentAlignment = Alignment.CenterStart) {
++                    row(i, items[i])
++                }
++            }
++        }
++        if (pages > 1) {
++            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
++                SheetButton("▲", enabled = current > 0) { onPage(current - 1) }
++                Text("${current + 1} / $pages", style = SettingsTheme.typography.item, color = Theme.colors.text,
++                    modifier = Modifier.padding(horizontal = 12.dp))
++                SheetButton("▼", enabled = current < pages - 1) { onPage(current + 1) }
++            }
++        } else {
++            Spacer(Modifier.height(4.dp))
++        }
++    }
++
++    @Composable
++    private fun SheetButton(text: String, enabled: Boolean = true, onClick: () -> Unit) {
++        TextButton(onClick = onClick, enabled = enabled) {
++            Text(text, color = Theme.colors.text.copy(alpha = if (enabled) 1f else 0.3f), style = SettingsTheme.typography.button)
 +        }
 +    }
 +
@@ -339,10 +517,10 @@ index 0000000..4ccb2c6
 +}
 diff --git a/app/src/main/res/values/strings_tools_list.xml b/app/src/main/res/values/strings_tools_list.xml
 new file mode 100644
-index 0000000..4298e0c
+index 0000000..b6f8e92
 --- /dev/null
 +++ b/app/src/main/res/values/strings_tools_list.xml
-@@ -0,0 +1,15 @@
+@@ -0,0 +1,18 @@
 +<?xml version="1.0" encoding="utf-8"?>
 +<!-- inkOS-Patcher: tools-list patch. Kept out of strings.xml so upstream edits never conflict.
 +     The trailing star marks buttons added by inkOS-Patcher; the action name in gesture pickers
@@ -354,6 +532,9 @@ index 0000000..4298e0c
 +    <string name="tools_list_empty">No tools yet. Use Edit list to pick the apps you want within reach.</string>
 +    <string name="tools_list_edit">Edit list</string>
 +    <string name="tools_list_edit_title">Tools: pick apps</string>
++    <string name="tools_list_reorder">Reorder</string>
++    <string name="tools_list_reorder_title">Tools: order</string>
++    <string name="tools_list_done">Done</string>
 +    <string name="tools_list_loading">Loading apps…</string>
 +    <string name="tools_list_settings_title">Tools List ✦</string>
 +    <string name="desc_tools_list">Apps kept within reach, also while the App Drawer is off. Open it with the Tools gesture action or the quick menu (pinch)</string>
