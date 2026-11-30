@@ -1,4 +1,4 @@
-From 0d614cb9df5b6cafbb59b7075f290ae423fc7aa6 Mon Sep 17 00:00:00 2001
+From 1f55fe46e72a4e43acaa04832dc5ccede8e5017d Mon Sep 17 00:00:00 2001
 From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 19:10:10 +0000
 Subject: [PATCH] Tools: a short list of set-aside apps on a gesture or the
@@ -30,9 +30,13 @@ calendar, clock, ...) without a Home slot and without the app drawer.
   Home's Arrange pages (page-layout patch): a full-screen list with a
   draggable divider per page (arrows and ✕ too), "+ Add page", "Even
   split", Cancel / Save. Here the tools move as well, dragged by their
-  grab handle or with their arrows, and every page has a shuffle
-  switch: its tools come in a new random order each time the sheet
-  opens. Without dividers the pages fill by themselves; a page with
+  grab handle or with their arrows.
+- Every page has its own order, shown on its divider (the Page 1 line
+  for the first page); a tap goes on to the next: A-Z (the default),
+  Custom, or Random (a new order each time the card opens, only among
+  the tools between that page's dividers). Moving a tool out of A-Z
+  order turns its page to Custom by itself; moving a divider keeps A-Z
+  pages sorted. Without dividers the pages fill by themselves; a page with
   more tools than fit the sheet is split; two dividers together make an
   empty page, as on Home. New tools go to the end. The editor code is a
   copy, so the two patches stay independent.
@@ -43,8 +47,8 @@ calendar, clock, ...) without a Home slot and without the app drawer.
   locked the tools cannot be changed without the unlock.
 - Stored as TOOLS_LIST in the main prefs: one line per item in display
   order, a tool as "package|activity|user serial", a page break as
-  "#page" ("#page shuffle" when its page shuffles; a first line
-  "#first shuffle" does that for the first page). Stock inkOS falls back to a
+  "#page", "#page custom" or "#page shuffle" by its page's order; a
+  first line "#first custom" / "#first shuffle" gives the first page's. Stock inkOS falls back to a
   gesture's default for the unknown action name, so backups stay safe.
 
 Sits on the app-drawer-toggle patch (for the lock). Logic lives in
@@ -54,13 +58,13 @@ item), SettingsFragment (the row).
 
 Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
 ---
- .../github/gezimos/inkos/data/Constants.kt    |   8 +-
- .../gezimos/inkos/ui/SettingsFragment.kt      |   1 +
- .../gezimos/inkos/ui/compose/GestureHelper.kt |   1 +
- .../github/gezimos/inkos/ui/compose/HomeUI.kt |   1 +
- .../gezimos/inkos/ui/tools/ToolsList.kt       | 932 ++++++++++++++++++
- .../main/res/values/strings_tools_list.xml    |  27 +
- 6 files changed, 968 insertions(+), 2 deletions(-)
+ .../github/gezimos/inkos/data/Constants.kt    |    8 +-
+ .../gezimos/inkos/ui/SettingsFragment.kt      |    1 +
+ .../gezimos/inkos/ui/compose/GestureHelper.kt |    1 +
+ .../github/gezimos/inkos/ui/compose/HomeUI.kt |    1 +
+ .../gezimos/inkos/ui/tools/ToolsList.kt       | 1022 +++++++++++++++++
+ .../main/res/values/strings_tools_list.xml    |   28 +
+ 6 files changed, 1059 insertions(+), 2 deletions(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
  create mode 100644 app/src/main/res/values/strings_tools_list.xml
 
@@ -140,10 +144,10 @@ index c82a0ba..0c15472 100644
              title = stringResource(R.string.inkos_settings),
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
 new file mode 100644
-index 0000000..74ee825
+index 0000000..fd764f7
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
-@@ -0,0 +1,932 @@
+@@ -0,0 +1,1022 @@
 +package com.github.gezimos.inkos.ui.tools
 +
 +// inkOS-Patcher: tools-list patch.
@@ -160,16 +164,17 @@ index 0000000..74ee825
 +// animation, which suits e-ink; small dim dots at the side show the page (tap them for the
 +// next one). "Arrange" sets the order and the pages with the
 +// same editor as Home's Arrange pages: draggable page dividers (arrows and ✕ too), "+ Add page"
-+// and "Even split"; here the tools can be dragged as well, and each page has a shuffle switch
-+// (its tools come in a new random order every time the sheet opens). Without dividers the
-+// pages fill up by themselves; a page with more tools than fit is split; two dividers together
-+// make an empty page, as on Home.
++// and "Even split"; here the tools can be dragged as well. Each page has its own order
++// ([PageOrder]): A-Z (the default), Custom (set by itself once a tool is moved out of A-Z
++// order) or Random (a new order every time the card opens). Without dividers the pages fill up
++// by themselves; a page with more tools than fit is split; two dividers together make an empty
++// page, as on Home.
 +// The list is set up in Settings > App Drawer, under "Tools ✦": "Edit List ✦" picks the apps
 +// and "Arrange ✦" opens the editor. Both go through PatcherLock.guard, so while the drawer is
 +// locked they need the unlock (otherwise Tools would be a way around the lock).
 +// Stored in the main prefs as [KEY]: one line per item in display order, a tool as
-+// "package|activity|user serial" and a page break as "#page" ("#page shuffle" when its page
-+// shuffles; a first line "#first shuffle" does that for the first page). Backups (settings-backup) and
++// "package|activity|user serial" and a page break as "#page", "#page custom" or "#page shuffle"
++// by its page's order; a first line "#first custom" / "#first shuffle" gives the first page's. Backups (settings-backup) and
 +// launcher profiles carry it.
 +// Upstream files only get small hooks: Constants (the action), GestureHelper (runs it), HomeUI
 +// (quick menu item), SettingsFragment (the row).
@@ -209,7 +214,6 @@ index 0000000..74ee825
 +import androidx.compose.material.icons.rounded.DragHandle
 +import androidx.compose.material.icons.rounded.KeyboardArrowDown
 +import androidx.compose.material.icons.rounded.KeyboardArrowUp
-+import androidx.compose.material.icons.rounded.Shuffle
 +import androidx.compose.material3.Icon
 +import androidx.compose.material3.Text
 +import androidx.compose.runtime.Composable
@@ -279,19 +283,37 @@ index 0000000..74ee825
 +    /** A line of the stored list: a tool, or a page break between tools. */
 +    sealed interface Item
 +
-+    /** Starts a new page in the Tools sheet. [shuffle]: that page's tools come in a new random order every time the sheet opens. */
-+    data class PageBreak(val shuffle: Boolean = false) : Item {
-+        fun encode() = if (shuffle) "$LINE $SHUFFLE" else LINE
++    /** How one page orders its tools. */
++    enum class PageOrder(val token: String) {
++        /** A-Z by label, whatever the stored order: the default. */
++        ALPHA(""),
++        /** The stored order. Set by itself once a tool is moved out of A-Z order. */
++        CUSTOM("custom"),
++        /** A new random order every time the card opens. */
++        RANDOM("shuffle");
++
++        fun next(): PageOrder = entries[(ordinal + 1) % entries.size]
++
++        companion object {
++            fun ofToken(token: String): PageOrder? = entries.firstOrNull { it.token == token }
++        }
++    }
++
++    /** Starts a new page in the Tools card; [order] is that page's. */
++    data class PageBreak(val order: PageOrder = PageOrder.ALPHA) : Item {
++        fun encode() = line(LINE, order)
 +
 +        companion object {
 +            const val LINE = "#page"
-+            const val SHUFFLE = "shuffle"
-+            /** First line of the list when the first page (which has no page break) shuffles. */
-+            const val FIRST_SHUFFLE_LINE = "#first $SHUFFLE"
++            /** Starts the first line of the list when the first page (it has no page break) is not A-Z. */
++            const val FIRST = "#first"
 +
-+            fun decode(line: String): PageBreak? = when (line) {
-+                LINE -> PageBreak(false)
-+                "$LINE $SHUFFLE" -> PageBreak(true)
++            fun line(prefix: String, order: PageOrder) = if (order.token.isEmpty()) prefix else "$prefix ${order.token}"
++
++            /** The order on a "[prefix]" or "[prefix] token" line, null when [line] is something else. */
++            fun orderOn(prefix: String, line: String): PageOrder? = when {
++                line == prefix -> PageOrder.ALPHA
++                line.startsWith("$prefix ") -> PageOrder.ofToken(line.removePrefix("$prefix ").trim())
 +                else -> null
 +            }
 +        }
@@ -310,19 +332,20 @@ index 0000000..74ee825
 +        }
 +    }
 +
-+    /** The stored list: [items] in display order, and whether the first page shuffles. */
-+    class Stored(val firstShuffle: Boolean, val items: List<Item>)
++    /** The stored list: [items] in display order, and the first page's order. */
++    class Stored(val firstOrder: PageOrder, val items: List<Item>)
 +
 +    /** Tools and page breaks in display order. A tool listed twice counts once. */
 +    fun readStored(context: Context): Stored {
 +        val seen = HashSet<Entry>()
-+        var firstShuffle = false
++        var firstOrder = PageOrder.ALPHA
 +        val items = (Prefs(context).sharedPrefs.getString(KEY, "") ?: "").lines().mapNotNull { raw ->
 +            val line = raw.trim()
-+            if (line == PageBreak.FIRST_SHUFFLE_LINE) { firstShuffle = true; null }
-+            else PageBreak.decode(line) ?: Entry.decode(line)?.takeIf { seen.add(it) }
++            val first = PageBreak.orderOn(PageBreak.FIRST, line)
++            if (first != null) { firstOrder = first; null }
++            else PageBreak.orderOn(PageBreak.LINE, line)?.let { PageBreak(it) } ?: Entry.decode(line)?.takeIf { seen.add(it) }
 +        }
-+        return Stored(firstShuffle, items)
++        return Stored(firstOrder, items)
 +    }
 +
 +    /** The tools in display order. */
@@ -331,24 +354,34 @@ index 0000000..74ee825
 +    private fun writeStored(context: Context, stored: Stored) =
 +        Prefs(context).sharedPrefs.edit {
 +            val lines = ArrayList<String>()
-+            if (stored.firstShuffle) lines.add(PageBreak.FIRST_SHUFFLE_LINE)
++            if (stored.firstOrder != PageOrder.ALPHA) lines.add(PageBreak.line(PageBreak.FIRST, stored.firstOrder))
 +            stored.items.mapTo(lines) { if (it is Entry) it.encode() else (it as PageBreak).encode() }
 +            putString(KEY, lines.joinToString("\n"))
 +        }
 +
++    private fun collator(): Collator = Collator.getInstance().apply { strength = Collator.PRIMARY }
++
 +    /**
-+     * The pages of the Tools sheet: the list cut at every page break, tools resolved with [app]
-+     * (an uninstalled tool is left out). A page that shuffles gets a random order from [seed]
-+     * (one seed per opening, so the order holds while the sheet is open). Two page breaks
-+     * together make an empty page, as on Home. A page with more than [maxPerPage] tools is
-+     * split so it always fits the sheet.
++     * The pages of the Tools card: the list cut at every page break, tools resolved with [app]
++     * (an uninstalled tool is left out), each page in its own order: A-Z by [label], the stored
++     * order, or random from [seed] (one seed per opening, so the order holds while the card is
++     * open). Only the tools between a page's own dividers are ordered; none leaves its page.
++     * Two page breaks together make an empty page, as on Home. A page with more than
++     * [maxPerPage] tools is split so it always fits the card.
 +     */
-+    private fun <T> pagesOf(stored: Stored, maxPerPage: Int, seed: Long, app: (Entry) -> T?): List<List<T>> {
++    private fun <T> pagesOf(
++        stored: Stored, maxPerPage: Int, seed: Long, label: (T) -> String, app: (Entry) -> T?
++    ): List<List<T>> {
 +        val pages = ArrayList<List<T>>()
++        val collator = collator()
 +        var current = ArrayList<T>()
-+        var shuffle = stored.firstShuffle
++        var order = stored.firstOrder
 +        fun close() {
-+            val tools = if (shuffle) current.shuffled(Random(seed + pages.size)) else current
++            val tools = when (order) {
++                PageOrder.ALPHA -> current.sortedWith(compareBy(collator) { label(it) })
++                PageOrder.CUSTOM -> current
++                PageOrder.RANDOM -> current.shuffled(Random(seed + pages.size))
++            }
 +            if (tools.isEmpty()) pages.add(emptyList()) else pages.addAll(tools.chunked(maxPerPage))
 +        }
 +        for (item in stored.items) {
@@ -356,7 +389,7 @@ index 0000000..74ee825
 +            else {
 +                close()
 +                current = ArrayList()
-+                shuffle = (item as PageBreak).shuffle
++                order = (item as PageBreak).order
 +            }
 +        }
 +        close()
@@ -371,7 +404,7 @@ index 0000000..74ee825
 +
 +    /** Apps a tool can be: real launcher apps, not shortcuts or inkOS's own screens. A-Z. */
 +    private fun candidates(context: Context, apps: List<AppListItem>): List<AppListItem> {
-+        val collator = Collator.getInstance().apply { strength = Collator.PRIMARY }
++        val collator = collator()
 +        return apps.filter {
 +            it.activityPackage.isNotBlank() && it.shortcutId.isNullOrEmpty() &&
 +                !it.activityPackage.startsWith("com.inkos.") && it.activityPackage != context.packageName
@@ -450,7 +483,7 @@ index 0000000..74ee825
 +    @Composable
 +    private fun ToolsCardContent(activity: Activity, vm: MainViewModel) {
 +        val stored = remember { readStored(activity) }
-+        // One seed per opening: a shuffled page keeps its order while the card is open.
++        // One seed per opening: a random page keeps its order while the card is open.
 +        val seed = remember { System.nanoTime() }
 +        val appsFlow = remember { vm.getAppList(includeHiddenApps = true, flag = null) }
 +        val apps by appsFlow.collectAsState()
@@ -458,7 +491,7 @@ index 0000000..74ee825
 +        val maxPerPage = (LIST_MAX_HEIGHT / look.rowHeight).toInt().coerceIn(3, 12)
 +        val byEntry = remember(apps) { candidates(activity, apps).associateBy { entryOf(activity, it) } }
 +        // In your order and pages; an uninstalled tool simply does not show.
-+        val pages = remember(byEntry, maxPerPage) { pagesOf(stored, maxPerPage, seed) { byEntry[it] } }
++        val pages = remember(byEntry, maxPerPage) { pagesOf(stored, maxPerPage, seed, { it.label }) { byEntry[it] } }
 +        var page by remember { mutableIntStateOf(0) }
 +
 +        SheetTitle(stringResource(R.string.tools_list_title))
@@ -516,7 +549,7 @@ index 0000000..74ee825
 +                        // A tool whose app is not installed right now is not in the picker: keep it.
 +                        val before = readStored(activity)
 +                        val kept = before.items.filter { it !is Entry || it in chosen || it !in known }
-+                        writeStored(activity, Stored(before.firstShuffle, kept + chosen.filter { it !in kept }))
++                        writeStored(activity, Stored(before.firstOrder, kept + chosen.filter { it !in kept }))
 +                    },
 +                    onDismiss = { dialogs.dismissAll() }
 +                )
@@ -540,12 +573,14 @@ index 0000000..74ee825
 +
 +    @Composable
 +    private fun ArrangeDialog(
-+        initial: Stored, label: (Entry) -> String,
++        initial: Stored, labels: Map<Entry, String>,
 +        onDismiss: () -> Unit, onSave: (Stored) -> Unit
 +    ) {
 +        val density = LocalDensity.current
 +        val rows = remember { initial.items.mapIndexed { i, item -> ArrangeRow(i, item) }.toMutableStateList() }
-+        var firstShuffle by remember { mutableStateOf(initial.firstShuffle) }
++        var firstOrder by remember { mutableStateOf(initial.firstOrder) }
++        val latestLabels by rememberUpdatedState(labels)
++        fun label(entry: Entry): String = latestLabels[entry] ?: entry.packageName
 +        var nextId by remember { mutableIntStateOf(initial.items.size) }
 +        var dragIndex by remember { mutableStateOf<Int?>(null) }
 +        var dragOffset by remember { mutableFloatStateOf(0f) }
@@ -556,11 +591,62 @@ index 0000000..74ee825
 +        val textColor = Theme.colors.text
 +        val bg = Theme.colors.background
 +
++        // ---- pages and their order
++        /** Row index of the divider that starts page [page] (1 and up); page 0 has none. */
++        fun dividerOf(page: Int): Int {
++            var seen = 0
++            for (i in rows.indices) if (rows[i].item is PageBreak && ++seen == page) return i
++            return -1
++        }
++        fun pageCount(): Int = rows.count { it.item is PageBreak } + 1
++        fun orderOf(page: Int): PageOrder =
++            if (page == 0) firstOrder else (rows.getOrNull(dividerOf(page))?.item as? PageBreak)?.order ?: PageOrder.ALPHA
++        /** The rows of page [page]'s tools: from after its divider to before the next one. */
++        fun toolsOf(page: Int): IntRange {
++            val start = if (page == 0) 0 else dividerOf(page) + 1
++            var end = start
++            while (end < rows.size && rows[end].item is Entry) end++
++            return start until end
++        }
++        fun isSorted(range: IntRange): Boolean {
++            val collator = collator()
++            return range.zipWithNext().all { (a, b) ->
++                collator.compare(label(rows[a].item as Entry), label(rows[b].item as Entry)) <= 0
++            }
++        }
++        fun sortPage(page: Int) {
++            val range = toolsOf(page)
++            if (range.isEmpty() || isSorted(range)) return
++            val collator = collator()
++            val sorted = range.map { rows[it] }.sortedWith(compareBy(collator) { label(it.item as Entry) })
++            range.forEachIndexed { k, i -> rows[i] = sorted[k] }
++        }
++        fun setOrder(page: Int, order: PageOrder) {
++            if (page == 0) firstOrder = order
++            else dividerOf(page).takeIf { it >= 0 }?.let { rows[it] = ArrangeRow(rows[it].id, PageBreak(order)) }
++            if (order == PageOrder.ALPHA) sortPage(page)
++        }
++        /** A tool was moved by hand: an A-Z page it left out of order becomes Custom. */
++        fun afterToolMove() {
++            for (page in 0 until pageCount()) {
++                if (orderOf(page) == PageOrder.ALPHA && !isSorted(toolsOf(page))) setOrder(page, PageOrder.CUSTOM)
++            }
++        }
++        /** Pages changed (a divider moved, came or went): A-Z pages sort their new set of tools. */
++        fun sortAlphaPages() {
++            for (page in 0 until pageCount()) if (orderOf(page) == PageOrder.ALPHA) sortPage(page)
++        }
++        // A-Z pages show sorted from the start (a tool added since sits at the end of the list),
++        // and again once the app names have loaded.
++        LaunchedEffect(labels) { sortAlphaPages() }
++
 +        fun moveTo(from: Int, target: Int) {
 +            if (from !in rows.indices) return
 +            val to = target.coerceIn(0, rows.lastIndex)
 +            if (to != from) {
++                val isTool = rows[from].item is Entry
 +                rows.add(to, rows.removeAt(from))
++                if (isTool) afterToolMove() else sortAlphaPages()
 +                tick()
 +            }
 +        }
@@ -616,7 +702,7 @@ index 0000000..74ee825
 +                ) {
 +                    HeaderAction(stringResource(R.string.cancel)) { onDismiss() }
 +                    Text(text = stringResource(R.string.tools_list_arrange_title), style = SettingsTheme.typography.title, color = textColor)
-+                    HeaderAction(stringResource(R.string.btn_save)) { onSave(Stored(firstShuffle, rows.map { it.item })) }
++                    HeaderAction(stringResource(R.string.btn_save)) { onSave(Stored(firstOrder, rows.map { it.item })) }
 +                }
 +                Text(
 +                    text = stringResource(R.string.tools_list_arrange_hint),
@@ -633,7 +719,7 @@ index 0000000..74ee825
 +                ) {
 +                    PageLine(
 +                        text = stringResource(R.string.tools_list_page, 1), height = rowHeight,
-+                        shuffle = firstShuffle, onShuffle = { firstShuffle = !firstShuffle; tick() }
++                        order = firstOrder, onOrder = { setOrder(0, firstOrder.next()); tick() }
 +                    )
 +                    rows.forEachIndexed { i, row ->
 +                        val dragging = dragIndex == i
@@ -659,22 +745,23 @@ index 0000000..74ee825
 +                                    onUp = { moveTo(i, i - 1) }, onDown = { moveTo(i, i + 1) }
 +                                )
 +                            } else {
-+                                val shuffle = (item as PageBreak).shuffle
++                                val order = (item as PageBreak).order
 +                                DividerRow(
 +                                    text = stringResource(R.string.tools_list_page, pageOfDivider[i]),
 +                                    height = rowHeight, offsetY = offset, dragging = dragging,
-+                                    canUp = i > 0, canDown = i < rows.lastIndex, shuffle = shuffle,
++                                    canUp = i > 0, canDown = i < rows.lastIndex, order = order,
 +                                    onDragStart = onDragStart, onDrag = onDrag, onDragEnd = onDragEnd,
 +                                    onUp = { moveTo(i, i - 1) }, onDown = { moveTo(i, i + 1) },
-+                                    onShuffle = {
++                                    onOrder = {
 +                                        if (i in rows.indices) {
-+                                            rows[i] = ArrangeRow(row.id, PageBreak(!shuffle))
++                                            setOrder(pageOfDivider[i] - 1, order.next())
 +                                            tick()
 +                                        }
 +                                    },
 +                                    onRemove = {
 +                                        if (i in rows.indices) {
-+                                            rows.removeAt(i)
++                                            rows.removeAt(i) // its tools join the page above
++                                            sortAlphaPages()
 +                                            tick()
 +                                        }
 +                                    }
@@ -715,6 +802,7 @@ index 0000000..74ee825
 +                        }
 +                        rows.clear()
 +                        rows.addAll(even)
++                        sortAlphaPages()
 +                        tick()
 +                    }
 +                }
@@ -750,13 +838,14 @@ index 0000000..74ee825
 +
 +    /** The first page's heading; later pages are headed by their [DividerRow]. */
 +    @Composable
-+    private fun PageLine(text: String, height: Dp, shuffle: Boolean, onShuffle: () -> Unit) {
++    private fun PageLine(text: String, height: Dp, order: PageOrder, onOrder: () -> Unit) {
 +        val color = Theme.colors.text.copy(alpha = 0.6f)
 +        Row(modifier = Modifier.fillMaxWidth().height(height), verticalAlignment = Alignment.CenterVertically) {
 +            Text(text = text, style = SettingsTheme.typography.item, color = color, maxLines = 1)
 +            Spacer(Modifier.size(8.dp))
 +            Box(Modifier.weight(1f).height(1.dp).background(color))
-+            ShuffleIcon(Theme.colors.text, shuffle, onShuffle)
++            Spacer(Modifier.size(8.dp))
++            OrderChip(Theme.colors.text, order, onOrder)
 +        }
 +    }
 +
@@ -771,20 +860,24 @@ index 0000000..74ee825
 +        }
 +    }
 +
-+    /** Shuffle switch of a page: solid when on, faint when off. */
++    /** A page's order, as a small outlined label. A tap goes on to the next: A-Z, Custom, Random. */
 +    @Composable
-+    private fun ShuffleIcon(tint: Color, on: Boolean, onClick: () -> Unit) {
++    private fun OrderChip(color: Color, order: PageOrder, onClick: () -> Unit) {
++        val text = stringResource(
++            when (order) {
++                PageOrder.ALPHA -> R.string.tools_list_order_alpha
++                PageOrder.CUSTOM -> R.string.tools_list_order_custom
++                PageOrder.RANDOM -> R.string.tools_list_order_random
++            }
++        )
 +        Box(
 +            modifier = Modifier
-+                .size(40.dp)
-+                .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) { onClick() },
++                .border(1.dp, color, RoundedCornerShape(8.dp))
++                .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) { onClick() }
++                .padding(horizontal = 8.dp, vertical = 6.dp),
 +            contentAlignment = Alignment.Center
 +        ) {
-+            Icon(
-+                imageVector = Icons.Rounded.Shuffle,
-+                contentDescription = stringResource(if (on) R.string.tools_list_shuffle_on else R.string.tools_list_shuffle_off),
-+                tint = tint.copy(alpha = if (on) 1f else 0.3f)
-+            )
++            Text(text = text, style = SettingsTheme.typography.body, color = color, maxLines = 1)
 +        }
 +    }
 +
@@ -805,9 +898,9 @@ index 0000000..74ee825
 +    @Composable
 +    private fun DividerRow(
 +        text: String, height: Dp, offsetY: Float, dragging: Boolean, canUp: Boolean, canDown: Boolean,
-+        shuffle: Boolean,
++        order: PageOrder,
 +        onDragStart: () -> Unit, onDrag: (Float) -> Unit, onDragEnd: () -> Unit,
-+        onUp: () -> Unit, onDown: () -> Unit, onShuffle: () -> Unit, onRemove: () -> Unit
++        onUp: () -> Unit, onDown: () -> Unit, onOrder: () -> Unit, onRemove: () -> Unit
 +    ) {
 +        val textColor = Theme.colors.text
 +        val bg = Theme.colors.background
@@ -831,7 +924,8 @@ index 0000000..74ee825
 +            Text(text = text, style = SettingsTheme.typography.item, color = fg, maxLines = 1)
 +            Spacer(Modifier.size(8.dp))
 +            Box(Modifier.weight(1f).height(2.dp).background(fg))
-+            ShuffleIcon(fg, shuffle, onShuffle)
++            Spacer(Modifier.size(8.dp))
++            OrderChip(fg, order, onOrder)
 +            SmallIcon(Icons.Rounded.KeyboardArrowUp, fg, canUp, onUp)
 +            SmallIcon(Icons.Rounded.KeyboardArrowDown, fg, canDown, onDown)
 +            SmallIcon(Icons.Rounded.Close, fg, true, onRemove)
@@ -1051,7 +1145,7 @@ index 0000000..74ee825
 +            val byEntry = remember(apps) { candidates(activity, apps).associateBy { entryOf(activity, it) } }
 +            ArrangeDialog(
 +                initial = remember { readStored(activity) },
-+                label = { byEntry[it]?.label ?: it.packageName },
++                labels = remember(byEntry) { byEntry.mapValues { it.value.label } },
 +                onDismiss = { arranging = false },
 +                onSave = { arranged ->
 +                    writeStored(activity, arranged)
@@ -1078,10 +1172,10 @@ index 0000000..74ee825
 +}
 diff --git a/app/src/main/res/values/strings_tools_list.xml b/app/src/main/res/values/strings_tools_list.xml
 new file mode 100644
-index 0000000..9b495aa
+index 0000000..1b61d6f
 --- /dev/null
 +++ b/app/src/main/res/values/strings_tools_list.xml
-@@ -0,0 +1,27 @@
+@@ -0,0 +1,28 @@
 +<?xml version="1.0" encoding="utf-8"?>
 +<!-- inkOS-Patcher: tools-list patch. Kept out of strings.xml so upstream edits never conflict.
 +     The trailing star marks buttons added by inkOS-Patcher; the action name in gesture pickers
@@ -1093,13 +1187,14 @@ index 0000000..9b495aa
 +    <string name="tools_list_empty">No tools yet. Add them in Settings, App Drawer, under Tools.</string>
 +    <string name="tools_list_edit_title">Tools: pick apps</string>
 +    <string name="tools_list_arrange_title">Arrange tools</string>
-+    <string name="tools_list_arrange_hint">Drag a divider to move tools between pages, or tap its arrows. Drag a tool by its handle to reorder it. Tap a page\'s shuffle icon to mix its tools every time Tools opens.</string>
++    <string name="tools_list_arrange_hint">Drag a divider to move tools between pages, or tap its arrows. Drag a tool by its handle to reorder it: its page then turns Custom. Tap a page\'s order to change it: A–Z, Custom, or Random (new each time Tools opens).</string>
 +    <string name="tools_list_page">Page %1$d</string>
 +    <string name="tools_list_empty_page">Empty page</string>
 +    <string name="tools_list_add_page">+ Add page</string>
 +    <string name="tools_list_even">Even split</string>
-+    <string name="tools_list_shuffle_on">Shuffle this page: on</string>
-+    <string name="tools_list_shuffle_off">Shuffle this page: off</string>
++    <string name="tools_list_order_alpha">A–Z</string>
++    <string name="tools_list_order_custom">Custom</string>
++    <string name="tools_list_order_random">Random</string>
 +    <string name="tools_list_loading">Loading apps…</string>
 +    <!-- Settings > App Drawer. The sub-rows sit indented under "Tools", so they drop its name. -->
 +    <string name="tools_list_settings_title">Tools ✦</string>
@@ -1107,7 +1202,7 @@ index 0000000..9b495aa
 +    <string name="tools_list_edit_row">Edit List ✦</string>
 +    <string name="desc_tools_list_edit">Pick which apps are tools</string>
 +    <string name="tools_list_arrange_row">Arrange ✦</string>
-+    <string name="desc_tools_list_arrange">Order, pages and which pages shuffle</string>
++    <string name="desc_tools_list_arrange">Pages, and each page\'s order: A–Z, Custom or Random</string>
 +</resources>
 -- 
 2.43.0
