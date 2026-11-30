@@ -1,0 +1,207 @@
+From 2f736505f83edbe6bf9b0fe4802f2f9b1f083f22 Mon Sep 17 00:00:00 2001
+From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 16:57:50 -0600
+Subject: [PATCH] Drawer lock: QR/Barcode unlock (inkOS-Patcher)
+
+Adds a "QR/Barcode" method to Lock App Drawer Setting: setup scans any
+QR code or barcode (a product box, a printed code) and stores only a
+salted hash of its text; turning the drawer back on means scanning the
+same code. Uses com.journeyapps:zxing-android-embedded 4.3.0, the
+scanner Curbox uses (inkOS-Patcher doc/adr/0003), with a portrait
+capture screen. The camera permission is already in inkOS.
+
+Sits on the app-drawer-toggle patch: one line adds QrLock to
+PatcherLock.METHODS.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ app/build.gradle.kts                          |   1 +
+ app/src/main/AndroidManifest.xml              |   9 ++
+ .../gezimos/inkos/ui/lock/PatcherLock.kt      |   2 +-
+ .../github/gezimos/inkos/ui/lock/QrLock.kt    | 103 ++++++++++++++++++
+ .../res/values/strings_drawer_lock_qr.xml     |  18 +++
+ 5 files changed, 132 insertions(+), 1 deletion(-)
+ create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/lock/QrLock.kt
+ create mode 100644 app/src/main/res/values/strings_drawer_lock_qr.xml
+
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 01d4690..f4b8d6d 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -160,6 +160,7 @@ dependencies {
+ 
+     // Biometric support
+     implementation(libs.biometric)
++    implementation("com.journeyapps:zxing-android-embedded:4.3.0") // inkOS-Patcher: drawer-lock-qr (doc/adr/0003)
+ 
+     // AndroidX Test - Espresso
+     androidTestImplementation(libs.espresso.core)
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index d7bceff..618dad2 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -90,6 +90,15 @@
+             android:exported="false"
+             android:theme="@style/AppTheme" />
+ 
++        <!-- inkOS-Patcher: drawer-lock-qr scanner screen -->
++        <activity
++            android:name="com.github.gezimos.inkos.ui.lock.QrCaptureActivity"
++            android:exported="false"
++            android:screenOrientation="portrait"
++            android:stateNotNeeded="true"
++            android:theme="@style/zxing_CaptureTheme"
++            android:windowSoftInputMode="stateAlwaysHidden" />
++
+         <!-- Activity to handle pinned shortcut requests from other apps -->
+         <activity
+             android:name="com.github.gezimos.inkos.PinShortcutActivity"
+diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/lock/PatcherLock.kt b/app/src/main/java/com/github/gezimos/inkos/ui/lock/PatcherLock.kt
+index c9bbd47..634fb76 100644
+--- a/app/src/main/java/com/github/gezimos/inkos/ui/lock/PatcherLock.kt
++++ b/app/src/main/java/com/github/gezimos/inkos/ui/lock/PatcherLock.kt
+@@ -33,7 +33,7 @@ object PatcherLock {
+         TimedLock,
+         TypingLock,
+         MathLock,
+-        // drawer-lock-qr adds QrLock here
++        QrLock, // inkOS-Patcher: drawer-lock-qr
+     )
+ 
+     internal fun prefs(context: Context): SharedPreferences = Prefs(context).sharedPrefs
+diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/lock/QrLock.kt b/app/src/main/java/com/github/gezimos/inkos/ui/lock/QrLock.kt
+new file mode 100644
+index 0000000..4fa58d7
+--- /dev/null
++++ b/app/src/main/java/com/github/gezimos/inkos/ui/lock/QrLock.kt
+@@ -0,0 +1,103 @@
++package com.github.gezimos.inkos.ui.lock
++
++import android.content.Context
++import androidx.activity.ComponentActivity
++import androidx.activity.result.ActivityResultLauncher
++import androidx.core.content.edit
++import com.github.gezimos.inkos.R
++import com.journeyapps.barcodescanner.CaptureActivity
++import com.journeyapps.barcodescanner.ScanContract
++import com.journeyapps.barcodescanner.ScanOptions
++
++/**
++ * inkOS-Patcher: QR/Barcode unlock for PatcherLock (drawer-lock-qr patch, doc/adr/0003).
++ * Setup scans any QR code or barcode and stores only a salted hash of its text; unlocking
++ * scans again and compares. The camera permission is asked by the scanner itself.
++ */
++object QrLock : LockMethod {
++    override val id = "qr"
++    override val titleRes = R.string.app_drawer_lock_qr
++    override val descRes = R.string.app_drawer_lock_qr_desc
++    const val KEY_HASH = "APP_DRAWER_LOCK_QR"
++
++    override fun summary(context: Context) = context.getString(R.string.app_drawer_lock_qr_summary)
++    override fun unlockHint(context: Context) = context.getString(R.string.app_drawer_lock_qr_hint)
++
++    override fun setup(host: LockHost, onDone: (Boolean) -> Unit) {
++        val context = host.context
++        if (PatcherLock.prefs(context).getString(KEY_HASH, null) != null) {
++            // A code is already set: keep it, or scan a new one.
++            host.show { close ->
++                LockChoiceSheet(
++                    title = context.getString(R.string.app_drawer_lock_qr_setup_title),
++                    options = listOf(
++                        LockChoice(context.getString(R.string.app_drawer_lock_qr_keep), null),
++                        LockChoice(context.getString(R.string.app_drawer_lock_qr_new), null)
++                    ),
++                    selected = -1,
++                    onPick = { index ->
++                        close()
++                        if (index == 0) onDone(true) else scanNewCode(host, onDone)
++                    }
++                )
++            }
++            return
++        }
++        host.show { close ->
++            LockConfirmSheet(
++                title = context.getString(R.string.app_drawer_lock_qr_setup_title),
++                message = context.getString(R.string.app_drawer_lock_qr_setup_message),
++                confirmText = context.getString(R.string.app_drawer_lock_qr_scan),
++                onConfirm = { scanNewCode(host, onDone) },
++                close = close
++            )
++        }
++    }
++
++    private fun scanNewCode(host: LockHost, onDone: (Boolean) -> Unit) {
++        val context = host.context
++        scan(host, context.getString(R.string.app_drawer_lock_qr_setup_prompt)) { code ->
++            if (code.isNullOrEmpty()) { onDone(false); return@scan }
++            PatcherLock.prefs(context).edit { putString(KEY_HASH, LockHash.hash(code)) }
++            onDone(true)
++        }
++    }
++
++    override fun challenge(host: LockHost, onResult: (Boolean) -> Unit) {
++        val context = host.context
++        val stored = PatcherLock.prefs(context).getString(KEY_HASH, null)
++        scan(host, context.getString(R.string.app_drawer_lock_qr_unlock_prompt)) { code ->
++            if (code.isNullOrEmpty()) return@scan
++            if (stored != null && LockHash.matches(code, stored)) { onResult(true); return@scan }
++            host.show { close ->
++                LockConfirmSheet(
++                    title = context.getString(R.string.app_drawer_lock_qr_wrong_title),
++                    message = context.getString(R.string.app_drawer_lock_qr_wrong_message),
++                    confirmText = context.getString(R.string.app_drawer_lock_qr_scan_again),
++                    onConfirm = { challenge(host, onResult) },
++                    close = close
++                )
++            }
++        }
++    }
++
++    /** Opens the scanner; [onCode] gets the scanned text, or null when cancelled. */
++    private fun scan(host: LockHost, prompt: String, onCode: (String?) -> Unit) {
++        val activity = host.dialogs.activity as? ComponentActivity ?: return onCode(null)
++        var launcher: ActivityResultLauncher<ScanOptions>? = null
++        launcher = activity.activityResultRegistry.register("inkos_patcher_qr_${System.nanoTime()}", ScanContract()) { result ->
++            launcher?.unregister()
++            onCode(result.contents)
++        }
++        val options = ScanOptions()
++            .setDesiredBarcodeFormats(ScanOptions.ALL_CODE_TYPES)
++            .setPrompt(prompt)
++            .setBeepEnabled(false)
++            .setOrientationLocked(true)
++            .setCaptureActivity(QrCaptureActivity::class.java)
++        try { launcher.launch(options) } catch (_: Exception) { launcher.unregister(); onCode(null) }
++    }
++}
++
++/** zxing's scanner screen, held in portrait (declared in the manifest). */
++class QrCaptureActivity : CaptureActivity()
+diff --git a/app/src/main/res/values/strings_drawer_lock_qr.xml b/app/src/main/res/values/strings_drawer_lock_qr.xml
+new file mode 100644
+index 0000000..7aa4c6b
+--- /dev/null
++++ b/app/src/main/res/values/strings_drawer_lock_qr.xml
+@@ -0,0 +1,18 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- inkOS-Patcher: drawer-lock-qr patch. Kept out of strings.xml so upstream edits never conflict. -->
++<resources>
++    <string name="app_drawer_lock_qr">QR/Barcode</string>
++    <string name="app_drawer_lock_qr_desc">Scan a code you keep somewhere else, like a product barcode.</string>
++    <string name="app_drawer_lock_qr_summary">QR/Barcode</string>
++    <string name="app_drawer_lock_qr_hint">scan your code</string>
++    <string name="app_drawer_lock_qr_setup_title">Pick your code</string>
++    <string name="app_drawer_lock_qr_setup_message">Scan any QR code or barcode, for example on a box you keep in another room. Only that same code will unlock the App Drawer, so keep it somewhere you can reach.</string>
++    <string name="app_drawer_lock_qr_scan">Scan</string>
++    <string name="app_drawer_lock_qr_keep">Keep current code</string>
++    <string name="app_drawer_lock_qr_new">Scan a new code</string>
++    <string name="app_drawer_lock_qr_scan_again">Scan again</string>
++    <string name="app_drawer_lock_qr_setup_prompt">Scan the code you want to use</string>
++    <string name="app_drawer_lock_qr_unlock_prompt">Scan your code to unlock the App Drawer</string>
++    <string name="app_drawer_lock_qr_wrong_title">Wrong code</string>
++    <string name="app_drawer_lock_qr_wrong_message">That is not the code you set up.</string>
++</resources>
+-- 
+2.54.0.windows.1
+

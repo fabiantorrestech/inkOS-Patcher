@@ -1,6 +1,6 @@
 # inkOS-Patcher
 
-Builds [inkOS](https://github.com/gezimos/inkOS) releases with five extra patches. Settings they add end with **✦** and sit indented under the stock setting they belong to:
+Builds [inkOS](https://github.com/gezimos/inkOS) releases with seven extra patches. Settings they add end with **✦** and sit indented under the stock setting they belong to:
 
 - **Settings backup: backups that work in both apps.** Settings → Backup & Restore files from the patched app also restore cleanly in stock inkOS:
 
@@ -10,7 +10,7 @@ Builds [inkOS](https://github.com/gezimos/inkOS) releases with five extra patche
   | Patched (older) | Everything, as before | Stock settings (patcher settings are stored but unused) |
   | Stock | Stock settings, patcher settings at defaults | Everything |
 
-  Theme exports work the same way for the patcher's look/layout settings (page indicator, page layout, Show Apps).
+  Theme exports work the same way for the patcher's look/layout settings (page indicator, page layout, Show Apps). Full backups also carry the app drawer lock and every launcher profile; a running timed wait is not saved.
 
 - **Page layout: choose how many apps each Home page gets.** In Edit Favorites, tap the **x/y apps** title, then **Arrange pages ✦**. It lists your home slots in order with a divider between pages:
 
@@ -25,6 +25,31 @@ Builds [inkOS](https://github.com/gezimos/inkOS) releases with five extra patche
   Dividers can't pass each other or leave the list. **Save** applies the layout to Home and to the dashed lines in Edit Favorites. Changing "Number of home apps" or "Number of pages" afterwards goes back to the stock even split.
 
 - **App drawer toggle: turn the app drawer off.** A new switch, Settings → App Drawer → **Enable App Drawer ✦** (default On). When Off, everything that opens the drawer to browse apps does nothing: the "App Drawer" action on any gesture or shortcut, the Menu key and Backspace on Home, the "App Drawer" home shortcut, and the open-drawer intent. The **Search** action and typing on Home still open search (what it lists follows Show Apps below). Settings and the home-app, favorites and hidden-app pickers still work.
+
+  Turning it Off asks first. **Lock App Drawer Setting ✦**, under the switch, makes turning it back On harder. Tick one or more unlocks (none ticked = no lock, the default). With several ticked, any one of them unlocks (you pick which), so the lock is only as strong as the easiest one; the picker warns about this.
+
+  | Unlock | Setup | To turn the drawer back on |
+  | --- | --- | --- |
+  | Password | type it twice (4+ characters, stored hashed), or keep the current one | type it |
+  | Timed wait | 10 min, 1 h, 4 h, 12 h, 1 day, 2 days, or **Custom** (days / hours / minutes, up to 30 days) | start the wait; the drawer turns on by itself when it ends (the row shows the time left; you can cancel) |
+  | Type a sentence | your own sentence, or the default one | type it exactly |
+  | Math | 1-10 questions, Easy / Medium / Hard | solve them; a wrong answer waits 5 s and gives a new question |
+  | QR/Barcode | scan any code (a QR code, a product barcode), or keep the current one | scan the same code |
+
+  While the drawer is Off and locked, the same unlock is needed to change the lock, **Restore Data**, **Clear All Data**, open **Hidden Apps**, switch **Search Hidden Apps**, or change launcher profiles. Not covered: clearing inkOS's data from Android's own settings, or changing the phone's clock.
+
+- **Launcher profiles: a different launcher for different times.** Settings → Advanced → **Launcher Profiles ✦**. A profile saves the look and layout (everything a theme export holds, plus the patcher's look settings), the Home apps, the hidden apps, and whether the App Drawer is on. The first time you open it, your current setup becomes **Default**.
+
+  | Part | How it works |
+  | --- | --- |
+  | Schedule | Each profile gets times: days of the week plus a start and end. An end at or before the start runs past midnight (Fri 22:00–06:00 lasts until Saturday 06:00). |
+  | Default | Used whenever no time of any profile applies. When times of two profiles overlap, the one higher in the list wins. |
+  | Schedules switch | Off: profiles never switch by themselves. |
+  | Switch by hand | Lasts until the schedule next changes. |
+  | Your edits | Leaving a profile saves its current look, Home apps and hidden apps into it. The App Drawer on/off is set in the profile itself, so unlocking the drawer once does not change the profile. |
+  | Lock | While the drawer is off and locked, switching by hand and every change in Launcher Profiles need the unlock. Scheduled switches never do. |
+
+  The schedule is checked while Home is showing (when you return Home, every minute, and when the clock changes). A switch that changes the look restarts Home once, like a theme import.
 
 - **Hide until search: the app drawer stays empty until you search.** A new setting, Settings → App Drawer → Search → **Show Apps ✦** (under Show Search Bar), picks when the drawer lists apps:
 
@@ -103,10 +128,30 @@ A patch is a list of edits, like "in this file, replace this line with that one.
 
 ### What the app-drawer-toggle patch changes
 
-- **New file `ui/AppDrawerToggle.kt`.** The setting key, its default (On) and the one `isEnabled` check.
-- **New file `res/values/strings_app_drawer_toggle.xml`.** The switch's 2 strings.
+- **New file `ui/AppDrawerToggle.kt`.** The setting key, its default (On) and the one `isEnabled` check, which also ends a timed wait that has run out.
+- **New folder `ui/lock/`.** `PatcherLock.kt` (the lock rules, `isLocked`, `guard`, the method list other patches add to), `LockMethods.kt` (password, timed wait, typing, math), `LockSheets.kt` (the sheets), `AppDrawerToggleRows.kt` (the two settings rows).
+- **New file `res/values/strings_app_drawer_toggle.xml`.** The strings.
 - **`GestureHelper.kt`, `MainActivity.kt`, `AppsRepository.kt`.** One-line guards on each path that opens the drawer.
-- **`Prefs.kt` and `SettingsFragment.kt`.** One stored setting (`APP_DRAWER_ENABLED`) and one switch at the top of Settings → App Drawer.
+- **`Prefs.kt`, `SettingsFragment.kt`, `ComposeDialogManager.kt`.** One stored setting (`APP_DRAWER_ENABLED`), one call that draws both rows at the top of Settings → App Drawer, and the lock check on Restore Data and Clear All Data.
+- **Stored settings:** `APP_DRAWER_LOCK_METHOD` (comma-separated method ids), `_PASSWORD` (salted SHA-256), `_WAIT_MINUTES`, `_WAIT_UNTIL` (running wait, not backed up), `_SENTENCE`, `_MATH_COUNT`, `_MATH_LEVEL`.
+
+### What the drawer-lock-qr patch changes
+
+Sits on app-drawer-toggle (doc/adr/0002).
+
+- **`app/build.gradle.kts`.** Adds `com.journeyapps:zxing-android-embedded:4.3.0`, the scanner Curbox uses (doc/adr/0003).
+- **New file `ui/lock/QrLock.kt`.** The QR/Barcode method: scan once to set it up (only a hash of the code is stored, `APP_DRAWER_LOCK_QR`), scan the same code to unlock. One line adds it to `PatcherLock.METHODS`.
+- **`AndroidManifest.xml`.** The portrait scanner screen.
+
+### What the launcher-profiles patch changes
+
+Sits on app-drawer-toggle (doc/adr/0002).
+
+- **New folder `ui/profiles/`.** `LauncherProfile.kt` (profiles, rules and their storage in the separate prefs file `inkos_patcher_profiles`), `ProfileSchedule.kt` (which profile a moment belongs to, no Android code), `LauncherProfiles.kt` (save, load, switch, the Home schedule check), `LauncherProfilesScreens.kt` (the sheets).
+- **New file `res/values/strings_launcher_profiles.xml`.** The strings.
+- **`HomeFragment.kt`.** One line starts the schedule check while Home is showing.
+- **`SettingsFragment.kt`, `EditModeHelper.kt`.** The Launcher Profiles row, and the lock check on Hidden Apps and Search Hidden Apps.
+- **`ComposeDialogManager.kt`.** Clear All Data also clears the profiles.
 
 ### What the hide-until-search patch changes
 
@@ -168,6 +213,8 @@ The script:
 2. moves the patch (one commit on branch `patch/hide-until-search` in `../inkOS`) on top of it
 3. builds the debug APK
 4. rewrites `patches/hide-until-search.patch`
+
+`launcher-profiles` and `drawer-lock-qr` sit on `app-drawer-toggle` instead of on the release. For them the script refreshes `app-drawer-toggle` first, then moves the patch onto `patch/app-drawer-toggle`. Testing one of them alone means applying `app-drawer-toggle.patch` first.
 
 If it stops on a conflict:
 1. Open each listed file in `../inkOS`.

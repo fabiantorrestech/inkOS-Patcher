@@ -1,4 +1,4 @@
-From 41041e293bbbb791a86c840129e1df710e0d91ee Mon Sep 17 00:00:00 2001
+From d63656ea5b7737854498f7f35ab84b3579cb6523 Mon Sep 17 00:00:00 2001
 From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
 Date: Fri, 20 Nov 2026 20:44:34 +0000
 Subject: [PATCH] Backup: keep patcher settings in a vanilla-safe section
@@ -20,22 +20,29 @@ The patched importer runs vanilla's import, then restores the section
 patcher keys at the top level, still import as before. Logic lives in
 data/PatcherBackup.kt; Prefs.kt gets four one-line hooks.
 
+Lock settings (app-drawer-toggle, drawer-lock-qr) are patcher keys; the
+running timed wait (APP_DRAWER_LOCK_WAIT_UNTIL) is never written. Full
+backups also carry the launcher-profiles prefs file under
+"profiles" (by file name, no compile link); restoring a backup that has
+it replaces the current profiles.
+
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01AeXNKn1J4RMNctKNJG3DJC
 ---
- .../gezimos/inkos/data/PatcherBackup.kt       | 165 ++++++++++++++++++
+ .../gezimos/inkos/data/PatcherBackup.kt       | 210 ++++++++++++++++++
  .../com/github/gezimos/inkos/data/Prefs.kt    |   5 +-
- 2 files changed, 169 insertions(+), 1 deletion(-)
+ 2 files changed, 214 insertions(+), 1 deletion(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/data/PatcherBackup.kt
 
 diff --git a/app/src/main/java/com/github/gezimos/inkos/data/PatcherBackup.kt b/app/src/main/java/com/github/gezimos/inkos/data/PatcherBackup.kt
 new file mode 100644
-index 0000000..4271988
+index 0000000..b45f202
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/data/PatcherBackup.kt
-@@ -0,0 +1,165 @@
+@@ -0,0 +1,210 @@
 +package com.github.gezimos.inkos.data
 +
++import android.content.Context
 +import android.content.SharedPreferences
 +import org.json.JSONObject
 +
@@ -49,8 +56,12 @@ index 0000000..4271988
 + *   "inkos_patcher": {
 + *     "format": 1,
 + *     "prefs":     { "APP_DRAWER_ENABLED": false, "HOME_PAGE_SIZES": "3,0,5", ... },
-+ *     "overrides": { "HOME_PAGES_NUM": 3 }
++ *     "overrides": { "HOME_PAGES_NUM": 3 },
++ *     "profiles":  { "profiles": "[...]", "active_id": "...", ... }   (full backups only)
 + *   }
++ *
++ * "profiles" is the launcher-profiles prefs file, copied by name so this patch needs no
++ * other patch to build.
 + *
 + * Vanilla keys whose patched value would look wrong in vanilla get a vanilla-safe value at
 + * the top level and the real value under "overrides". Today that is only HOME_PAGES_NUM:
@@ -80,7 +91,25 @@ index 0000000..4271988
 +        "PAGE_INDICATOR_STYLE" to Type.INT,
 +        "PAGE_INDICATOR_FADED_OPACITY" to Type.INT,
 +        "PAGE_INDICATOR_FADE_STYLE" to Type.INT,
-+        HOME_PAGE_SIZES to Type.STRING                   // page-layout
++        HOME_PAGE_SIZES to Type.STRING,                  // page-layout
++        "APP_DRAWER_LOCK_METHOD" to Type.STRING,         // app-drawer-toggle (lock)
++        "APP_DRAWER_LOCK_PASSWORD" to Type.STRING,
++        "APP_DRAWER_LOCK_WAIT_MINUTES" to Type.INT,
++        "APP_DRAWER_LOCK_SENTENCE" to Type.STRING,
++        "APP_DRAWER_LOCK_MATH_COUNT" to Type.INT,
++        "APP_DRAWER_LOCK_MATH_LEVEL" to Type.INT,
++        "APP_DRAWER_LOCK_QR" to Type.STRING              // drawer-lock-qr
++    )
++
++    /** Patcher settings that are state, not settings: never written to a backup. */
++    private val DROP_KEYS: Set<String> = setOf("APP_DRAWER_LOCK_WAIT_UNTIL")
++
++    /** The launcher-profiles prefs file and the entries a full backup keeps, with their type. */
++    private const val PROFILES_FILE = "inkos_patcher_profiles"
++    private const val PROFILES = "profiles"
++    private val PROFILE_KEYS: Map<String, Type> = mapOf(
++        "profiles" to Type.STRING, "active_id" to Type.STRING,
++        "default_id" to Type.STRING, "schedules_enabled" to Type.BOOLEAN
 +    )
 +
 +    /** The patcher settings that belong in a theme export (look and layout, like vanilla's theme keys). */
@@ -96,13 +125,28 @@ index 0000000..4271988
 +
 +    // ---------------------------------------------------------------- export
 +
-+    /** Full backup: moves patcher keys from [all] into the section and adds vanilla fallbacks. */
-+    fun wrapBackup(all: MutableMap<String, Any?>) {
++    /** Full backup: moves patcher keys from [all] into the section, adds vanilla fallbacks and the launcher profiles. */
++    fun wrapBackup(all: MutableMap<String, Any?>, context: Context) {
 +        try {
-+            val section = buildSection(source = all, keys = PATCHER_KEYS.keys, target = all)
++            DROP_KEYS.forEach { all.remove(it) }
++            var section = buildSection(source = all, keys = PATCHER_KEYS.keys, target = all)
 +            PATCHER_KEYS.keys.forEach { all.remove(it) }
++            val profiles = profilesToMap(context)
++            if (profiles != null) {
++                section = (section ?: emptySection()).toMutableMap().also { it[PROFILES] = profiles }
++            }
 +            if (section != null) all[SECTION] = section
 +        } catch (_: Exception) {}
++    }
++
++    private fun emptySection(): Map<String, Any?> =
++        linkedMapOf("format" to FORMAT, "prefs" to emptyMap<String, Any?>(), "overrides" to emptyMap<String, Any?>())
++
++    private fun profilesToMap(context: Context): Map<String, Any?>? {
++        val stored = context.getSharedPreferences(PROFILES_FILE, Context.MODE_PRIVATE).all
++        val out = LinkedHashMap<String, Any?>()
++        for (key in PROFILE_KEYS.keys) stored[key]?.let { out[key] = it }
++        return out.takeIf { it.isNotEmpty() }
 +    }
 +
 +    /** Theme export: [root] is {type, version, prefs}; [all] is every current pref. */
@@ -164,9 +208,16 @@ index 0000000..4271988
 +
 +    // ---------------------------------------------------------------- import
 +
-+    /** Full restore: call after vanilla's import of [json]. */
-+    fun restoreBackup(prefs: SharedPreferences, json: String) =
++    /** Full restore: call after vanilla's import of [json]. A backup with profiles replaces the current ones. */
++    fun restoreBackup(prefs: SharedPreferences, json: String, context: Context) {
 +        restore(prefs, json, allowed = PATCHER_KEYS.keys)
++        try {
++            val values = JSONObject(json).optJSONObject(SECTION)?.optJSONObject(PROFILES) ?: return
++            val editor = context.getSharedPreferences(PROFILES_FILE, Context.MODE_PRIVATE).edit().clear()
++            for (key in values.keys()) put(editor, key, PROFILE_KEYS[key] ?: continue, values.get(key))
++            editor.commit()
++        } catch (_: Exception) {}
++    }
 +
 +    /** Theme import: call after vanilla's theme import of [json]. */
 +    fun restoreTheme(prefs: SharedPreferences, json: String) =
@@ -200,7 +251,7 @@ index 0000000..4271988
 +    }
 +}
 diff --git a/app/src/main/java/com/github/gezimos/inkos/data/Prefs.kt b/app/src/main/java/com/github/gezimos/inkos/data/Prefs.kt
-index 8a46eb3..a1f33d6 100644
+index 8a46eb3..401f891 100644
 --- a/app/src/main/java/com/github/gezimos/inkos/data/Prefs.kt
 +++ b/app/src/main/java/com/github/gezimos/inkos/data/Prefs.kt
 @@ -354,7 +354,7 @@ class Prefs(val context: Context) {
@@ -224,7 +275,7 @@ index 8a46eb3..a1f33d6 100644
          val all: HashMap<String, Any?> = HashMap(prefs.all)
          all.remove(Constants.PrefKeys.EVENTS_CALENDAR_ID)
          all.remove(Constants.PrefKeys.EVENTS_CALENDAR_NAME)
-+        PatcherBackup.wrapBackup(all) // inkOS-Patcher: settings-backup
++        PatcherBackup.wrapBackup(all, context) // inkOS-Patcher: settings-backup
          return Gson().toJson(all)
      }
  
@@ -232,7 +283,7 @@ index 8a46eb3..a1f33d6 100644
                  }
              }
          }
-+        PatcherBackup.restoreBackup(prefs, json) // inkOS-Patcher: settings-backup
++        PatcherBackup.restoreBackup(prefs, json, context) // inkOS-Patcher: settings-backup
      }
  
      fun getAppAlias(key: String): String {

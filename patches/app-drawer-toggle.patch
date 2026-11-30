@@ -1,7 +1,7 @@
-From d0a7a5e8111c527b2ea79262be214c6194a56c12 Mon Sep 17 00:00:00 2001
+From f53466a4e1c43073c271bc3cf4c45aa861bb32aa Mon Sep 17 00:00:00 2001
 From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
 Date: Fri, 20 Nov 2026 19:17:49 +0000
-Subject: [PATCH] Drawer: master On/Off switch for the app drawer
+Subject: [PATCH] Drawer: master On/Off switch for the app drawer, with a lock
  (inkOS-Patcher)
 
 Adds Settings > App Drawer > "Enable App Drawer" (default On). When Off,
@@ -11,21 +11,43 @@ everything that opens the drawer to browse apps does nothing:
 - the "App Drawer" home shortcut and the OPEN_APP_DRAWER intent
 
 The Search action and typing on Home still open search. Settings and the
-home-app, favorites and hidden-app pickers are unchanged. Logic lives in
-ui/AppDrawerToggle.kt; upstream files get one-line hooks only.
+home-app, favorites and hidden-app pickers are unchanged.
+
+Turning it Off asks for confirmation. "Lock App Drawer Setting", under
+the switch, makes turning it back On need an unlock. Tick one or more:
+a password (salted SHA-256), a timed wait (presets or a custom days /
+hours / minutes up to 30 days; the drawer turns on by itself when it
+ends; the wait can be cancelled), typing a sentence exactly, or solving
+math questions. With several ticked, any one of them unlocks (the user
+picks which), and the picker warns that this is looser. While the drawer
+is Off and locked, changing the lock, Restore Data and Clear All Data
+need an unlock too. Other patches add methods to PatcherLock.METHODS and
+call PatcherLock.isLocked/guard.
+
+Logic lives in ui/AppDrawerToggle.kt and ui/lock/; upstream files get
+one-line hooks only.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01AeXNKn1J4RMNctKNJG3DJC
 ---
- .../com/github/gezimos/inkos/MainActivity.kt  |  5 ++++-
- .../com/github/gezimos/inkos/data/Prefs.kt    |  5 +++++
- .../inkos/data/repository/AppsRepository.kt   |  1 +
- .../gezimos/inkos/ui/AppDrawerToggle.kt       | 21 +++++++++++++++++++
- .../gezimos/inkos/ui/SettingsFragment.kt      |  6 ++++++
- .../gezimos/inkos/ui/compose/GestureHelper.kt |  1 +
- .../res/values/strings_app_drawer_toggle.xml  |  6 ++++++
- 7 files changed, 44 insertions(+), 1 deletion(-)
+ .../com/github/gezimos/inkos/MainActivity.kt  |   5 +-
+ .../com/github/gezimos/inkos/data/Prefs.kt    |   5 +
+ .../inkos/data/repository/AppsRepository.kt   |   1 +
+ .../gezimos/inkos/ui/AppDrawerToggle.kt       |  35 ++
+ .../gezimos/inkos/ui/SettingsFragment.kt      |   1 +
+ .../gezimos/inkos/ui/compose/GestureHelper.kt |   1 +
+ .../inkos/ui/dialogs/ComposeDialogManager.kt  |   4 +-
+ .../inkos/ui/lock/AppDrawerToggleRows.kt      |  52 +++
+ .../gezimos/inkos/ui/lock/LockMethods.kt      | 303 ++++++++++++++++++
+ .../gezimos/inkos/ui/lock/LockSheets.kt       | 293 +++++++++++++++++
+ .../gezimos/inkos/ui/lock/PatcherLock.kt      | 256 +++++++++++++++
+ .../res/values/strings_app_drawer_toggle.xml  |  90 ++++++
+ 12 files changed, 1043 insertions(+), 3 deletions(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/AppDrawerToggle.kt
+ create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/lock/AppDrawerToggleRows.kt
+ create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/lock/LockMethods.kt
+ create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/lock/LockSheets.kt
+ create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/lock/PatcherLock.kt
  create mode 100644 app/src/main/res/values/strings_app_drawer_toggle.xml
 
 diff --git a/app/src/main/java/com/github/gezimos/inkos/MainActivity.kt b/app/src/main/java/com/github/gezimos/inkos/MainActivity.kt
@@ -88,14 +110,15 @@ index 657c424..963f15e 100644
                                      .navigate(R.id.action_mainFragment_to_appListFragment)
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/AppDrawerToggle.kt b/app/src/main/java/com/github/gezimos/inkos/ui/AppDrawerToggle.kt
 new file mode 100644
-index 0000000..ef15481
+index 0000000..6a00010
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/AppDrawerToggle.kt
-@@ -0,0 +1,21 @@
+@@ -0,0 +1,35 @@
 +package com.github.gezimos.inkos.ui
 +
 +import android.content.Context
 +import com.github.gezimos.inkos.data.Prefs
++import com.github.gezimos.inkos.ui.lock.PatcherLock
 +
 +/**
 + * inkOS-Patcher: master On/Off switch for the app drawer.
@@ -104,29 +127,37 @@ index 0000000..ef15481
 + * gesture/shortcut action, the Menu key and Backspace on Home, the "App Drawer" home
 + * shortcut and the OPEN_APP_DRAWER intent. The Search action and typing on Home still
 + * open search. Settings and the home-app/favorites/hidden-app pickers are unaffected.
++ *
++ * Turning it back on can be locked: see [PatcherLock].
 + */
 +object AppDrawerToggle {
 +    const val PREF_KEY = "APP_DRAWER_ENABLED"
 +    const val DEFAULT = true
 +
-+    /** True when the drawer may be opened. A failed prefs read keeps stock behavior. */
++    /**
++     * True when the drawer may be opened. A timed unlock whose wait has run out turns the
++     * drawer back on here. A failed prefs read keeps stock behavior.
++     */
 +    fun isEnabled(context: Context): Boolean =
-+        try { Prefs(context).appDrawerEnabled } catch (_: Exception) { DEFAULT }
++        try {
++            val prefs = Prefs(context)
++            PatcherLock.settleWait(prefs.sharedPrefs)
++            prefs.appDrawerEnabled
++        } catch (_: Exception) { DEFAULT }
++
++    fun setEnabled(context: Context, enabled: Boolean) {
++        try { Prefs(context).appDrawerEnabled = enabled } catch (_: Exception) {}
++    }
 +}
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt b/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt
-index 730e996..d0962f2 100644
+index 730e996..ef82574 100644
 --- a/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt
-@@ -1327,6 +1327,12 @@ class SettingsFragment : Fragment() {
+@@ -1327,6 +1327,7 @@ class SettingsFragment : Fragment() {
          )
  
          Column {
-+            // inkOS-Patcher: app-drawer-toggle
-+            var appDrawerEnabled by remember { mutableStateOf(prefs.appDrawerEnabled) }
-+            SettingsSwitch(text = stringResource(R.string.app_drawer_toggle_title), fontSize = titleFontSize,
-+                description = stringResource(R.string.desc_app_drawer_toggle),
-+                defaultState = appDrawerEnabled,
-+                onCheckedChange = { appDrawerEnabled = it; prefs.appDrawerEnabled = it })
++            com.github.gezimos.inkos.ui.lock.AppDrawerToggleRows(dialogBuilder, titleFontSize) // inkOS-Patcher: app-drawer-toggle
              SettingsSelect(
                  title = stringResource(R.string.app_drawer),
                  option = if (drawerState.appList.isEmpty()) "None" else "${drawerState.appList.size} apps",
@@ -142,17 +173,1045 @@ index e6aa3ef..6e3f17a 100644
                  fragment?.findNavController()?.navigate(R.id.appListFragment)
              }
              Action.OpenLettersScreen -> {
+diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/dialogs/ComposeDialogManager.kt b/app/src/main/java/com/github/gezimos/inkos/ui/dialogs/ComposeDialogManager.kt
+index ff353b4..8e8e8d9 100644
+--- a/app/src/main/java/com/github/gezimos/inkos/ui/dialogs/ComposeDialogManager.kt
++++ b/app/src/main/java/com/github/gezimos/inkos/ui/dialogs/ComposeDialogManager.kt
+@@ -348,9 +348,9 @@ class ComposeDialogManager(val context: Context, val activity: Activity) {
+         sheetHost.show {
+             BackupRestoreSheet(
+                 onBackupAllData = { storeFile(mainActivity.backupWriteLauncher, Constants.BackupType.FullSystem) },
+-                onRestoreData = { loadFile(activity, mainActivity.backupReadLauncher) },
++                onRestoreData = { com.github.gezimos.inkos.ui.lock.PatcherLock.guard(this) { loadFile(activity, mainActivity.backupReadLauncher) } }, // inkOS-Patcher: app-drawer-toggle
+                 onClearAllData = {
+-                    activity.window.decorView.post { confirmClearData() }
++                    activity.window.decorView.post { com.github.gezimos.inkos.ui.lock.PatcherLock.guard(this) { confirmClearData() } } // inkOS-Patcher: app-drawer-toggle
+                 },
+                 onDismiss = sheetHost::dismiss
+             )
+diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/lock/AppDrawerToggleRows.kt b/app/src/main/java/com/github/gezimos/inkos/ui/lock/AppDrawerToggleRows.kt
+new file mode 100644
+index 0000000..6843e5d
+--- /dev/null
++++ b/app/src/main/java/com/github/gezimos/inkos/ui/lock/AppDrawerToggleRows.kt
+@@ -0,0 +1,52 @@
++package com.github.gezimos.inkos.ui.lock
++
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.padding
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.LaunchedEffect
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableIntStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.unit.TextUnit
++import androidx.compose.ui.unit.dp
++import com.github.gezimos.inkos.R
++import com.github.gezimos.inkos.style.rememberScreenScale
++import com.github.gezimos.inkos.style.scaled
++import com.github.gezimos.inkos.ui.AppDrawerToggle
++import com.github.gezimos.inkos.ui.compose.SettingsComposable
++import com.github.gezimos.inkos.ui.dialogs.ComposeDialogManager
++import kotlinx.coroutines.delay
++
++/**
++ * inkOS-Patcher: the top of Settings > App Drawer: "Enable App Drawer ✦" and, indented
++ * under it, "Lock App Drawer Setting ✦". A running timed wait refreshes the rows every 30 s.
++ */
++@Composable
++fun AppDrawerToggleRows(dialogs: ComposeDialogManager, titleFontSize: TextUnit) {
++    val context = LocalContext.current
++    var refresh by remember { mutableIntStateOf(0) }
++    val enabled = remember(refresh) { AppDrawerToggle.isEnabled(context) }
++    val summary = remember(refresh) { PatcherLock.summary(context) }
++    val waiting = remember(refresh) { PatcherLock.isWaiting(context) }
++    LaunchedEffect(waiting, refresh) {
++        if (waiting) { delay(30_000); refresh++ }
++    }
++
++    SettingsComposable.SettingsSwitch(
++        text = stringResource(R.string.app_drawer_toggle_title), fontSize = titleFontSize,
++        description = stringResource(R.string.desc_app_drawer_toggle),
++        defaultState = enabled,
++        onCheckedChange = { want -> PatcherLock.requestDrawerEnabled(dialogs, want) { refresh++ } }
++    )
++    Box(modifier = Modifier.padding(start = 16.dp.scaled(rememberScreenScale()))) {
++        SettingsComposable.SettingsSelect(
++            title = stringResource(R.string.app_drawer_lock_title), option = summary, fontSize = titleFontSize,
++            description = stringResource(R.string.desc_app_drawer_lock),
++            onClick = { PatcherLock.openSettings(dialogs) { refresh++ } }
++        )
++    }
++}
+diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/lock/LockMethods.kt b/app/src/main/java/com/github/gezimos/inkos/ui/lock/LockMethods.kt
+new file mode 100644
+index 0000000..e2aa605
+--- /dev/null
++++ b/app/src/main/java/com/github/gezimos/inkos/ui/lock/LockMethods.kt
+@@ -0,0 +1,303 @@
++package com.github.gezimos.inkos.ui.lock
++
++import android.content.Context
++import android.util.Base64
++import androidx.core.content.edit
++import com.github.gezimos.inkos.R
++import java.security.MessageDigest
++import java.security.SecureRandom
++import kotlin.random.Random
++
++// inkOS-Patcher: the built-in unlock methods for PatcherLock (app-drawer-toggle patch).
++
++/** Password: set twice (at least 4 characters), stored as a salted SHA-256 hash. */
++object PasswordLock : LockMethod {
++    override val id = "password"
++    override val titleRes = R.string.app_drawer_lock_password
++    override val descRes = R.string.app_drawer_lock_password_desc
++    const val KEY_HASH = "APP_DRAWER_LOCK_PASSWORD"
++    const val MIN_LENGTH = 4
++
++    override fun summary(context: Context) = context.getString(R.string.app_drawer_lock_password)
++    override fun unlockHint(context: Context) = context.getString(R.string.app_drawer_lock_password_hint)
++
++    override fun setup(host: LockHost, onDone: (Boolean) -> Unit) {
++        val context = host.context
++        val hasPassword = PatcherLock.prefs(context).getString(KEY_HASH, null) != null
++        host.show { close ->
++            PasswordSetupSheet(
++                minLength = MIN_LENGTH,
++                onSave = { password ->
++                    PatcherLock.prefs(context).edit { putString(KEY_HASH, LockHash.hash(password)) }
++                    close()
++                    onDone(true)
++                },
++                onKeep = if (hasPassword) ({ close(); onDone(true) }) else null,
++                close = close
++            )
++        }
++    }
++
++    override fun challenge(host: LockHost, onResult: (Boolean) -> Unit) {
++        val context = host.context
++        val stored = PatcherLock.prefs(context).getString(KEY_HASH, null)
++        host.show { close ->
++            TextChallengeSheet(
++                title = context.getString(R.string.app_drawer_lock_enter_password),
++                prompt = null,
++                isPassword = true,
++                wrongText = context.getString(R.string.app_drawer_lock_wrong_password),
++                check = { stored != null && LockHash.matches(it, stored) },
++                onPass = { close(); onResult(true) },
++                close = close
++            )
++        }
++    }
++}
++
++/** Salted SHA-256 as "salt:hash" (base64), so secrets (a password, a scanned code) are never stored as text. */
++object LockHash {
++    fun hash(text: String): String {
++        val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
++        return b64(salt) + ":" + b64(digest(salt, text))
++    }
++
++    fun matches(text: String, stored: String): Boolean {
++        val parts = stored.split(':')
++        if (parts.size != 2) return false
++        return try {
++            val salt = Base64.decode(parts[0], Base64.NO_WRAP)
++            MessageDigest.isEqual(digest(salt, text), Base64.decode(parts[1], Base64.NO_WRAP))
++        } catch (_: Exception) { false }
++    }
++
++    private fun digest(salt: ByteArray, text: String): ByteArray =
++        MessageDigest.getInstance("SHA-256").run { update(salt); digest(text.toByteArray(Charsets.UTF_8)) }
++
++    private fun b64(bytes: ByteArray) = Base64.encodeToString(bytes, Base64.NO_WRAP)
++}
++
++/** Timed wait: asking to unlock starts a wait; the drawer turns back on by itself when it ends. */
++object TimedLock : LockMethod {
++    override val id = "timed"
++    override val titleRes = R.string.app_drawer_lock_timed
++    override val descRes = R.string.app_drawer_lock_timed_desc
++    const val KEY_MINUTES = "APP_DRAWER_LOCK_WAIT_MINUTES"
++    val CHOICES_MINUTES = listOf(10, 60, 240, 720, 1440, 2880)
++    private const val DEFAULT_MINUTES = 60
++    /** Longest custom wait: 30 days. */
++    const val MAX_MINUTES = 30 * 1440
++
++    private fun minutes(context: Context) =
++        PatcherLock.prefs(context).getInt(KEY_MINUTES, DEFAULT_MINUTES).coerceAtLeast(1)
++
++    private fun label(context: Context, minutes: Int) =
++        PatcherLock.formatDuration(context, minutes * 60_000L)
++
++    override fun summary(context: Context) =
++        context.getString(R.string.app_drawer_lock_timed_summary, label(context, minutes(context)))
++
++    override fun unlockHint(context: Context) =
++        context.getString(R.string.app_drawer_lock_timed_hint, label(context, minutes(context)))
++
++    /** The presets, then "Custom…" (days / hours / minutes, up to [MAX_MINUTES]). */
++    override fun setup(host: LockHost, onDone: (Boolean) -> Unit) {
++        val context = host.context
++        val currentMinutes = minutes(context)
++        val presetIndex = CHOICES_MINUTES.indexOf(currentMinutes)
++        val customIndex = CHOICES_MINUTES.size
++        val customDesc = if (presetIndex < 0) label(context, currentMinutes) else context.getString(R.string.app_drawer_lock_timed_custom_desc)
++        host.show { close ->
++            LockChoiceSheet(
++                title = context.getString(R.string.app_drawer_lock_timed_dialog_title),
++                options = CHOICES_MINUTES.map { LockChoice(label(context, it), null) } +
++                    LockChoice(context.getString(R.string.app_drawer_lock_timed_custom), customDesc),
++                selected = if (presetIndex >= 0) presetIndex else customIndex,
++                onPick = { index ->
++                    close()
++                    if (index < customIndex) {
++                        PatcherLock.prefs(context).edit { putInt(KEY_MINUTES, CHOICES_MINUTES[index]) }
++                        onDone(true)
++                    } else {
++                        host.show { closeCustom ->
++                            DurationInputSheet(
++                                title = context.getString(R.string.app_drawer_lock_timed_custom_title),
++                                initialMinutes = currentMinutes,
++                                maxMinutes = MAX_MINUTES,
++                                onSave = { total ->
++                                    PatcherLock.prefs(context).edit { putInt(KEY_MINUTES, total) }
++                                    closeCustom()
++                                    onDone(true)
++                                },
++                                close = closeCustom
++                            )
++                        }
++                    }
++                }
++            )
++        }
++    }
++
++    /** Never passes right away: it starts or shows the wait, which ends in [PatcherLock.settleWait]. */
++    override fun challenge(host: LockHost, onResult: (Boolean) -> Unit) {
++        val context = host.context
++        if (!PatcherLock.isWaiting(context)) {
++            host.show { close ->
++                LockConfirmSheet(
++                    title = context.getString(R.string.app_drawer_lock_timed_start_title),
++                    message = context.getString(R.string.app_drawer_lock_timed_start_message, label(context, minutes(context))),
++                    confirmText = context.getString(R.string.app_drawer_lock_timed_start_button),
++                    onConfirm = { PatcherLock.startWait(context, minutes(context)); onResult(false) },
++                    close = close
++                )
++            }
++        } else {
++            host.show { close ->
++                LockConfirmSheet(
++                    title = context.getString(R.string.app_drawer_lock_timed_running_title),
++                    message = context.getString(R.string.app_drawer_lock_timed_running_message,
++                        PatcherLock.formatDuration(context, PatcherLock.waitRemainingMs(context))),
++                    confirmText = context.getString(R.string.app_drawer_lock_timed_cancel_button),
++                    cancelText = context.getString(R.string.app_drawer_lock_timed_keep_button),
++                    onConfirm = { PatcherLock.cancelWait(context); onResult(false) },
++                    close = close
++                )
++            }
++        }
++    }
++}
++
++/** Typing: type a sentence exactly (case and punctuation count). */
++object TypingLock : LockMethod {
++    override val id = "typing"
++    override val titleRes = R.string.app_drawer_lock_typing
++    override val descRes = R.string.app_drawer_lock_typing_desc
++    const val KEY_SENTENCE = "APP_DRAWER_LOCK_SENTENCE"
++
++    private fun sentence(context: Context): String =
++        PatcherLock.prefs(context).getString(KEY_SENTENCE, null)?.takeIf { it.isNotBlank() }
++            ?: context.getString(R.string.app_drawer_lock_typing_default)
++
++    override fun summary(context: Context) = context.getString(R.string.app_drawer_lock_typing)
++    override fun unlockHint(context: Context) = context.getString(R.string.app_drawer_lock_typing_hint)
++
++    override fun setup(host: LockHost, onDone: (Boolean) -> Unit) {
++        val context = host.context
++        host.show { close ->
++            LockInputSheet(
++                title = context.getString(R.string.app_drawer_lock_typing_dialog_title),
++                initialValue = sentence(context),
++                onSave = { text ->
++                    PatcherLock.prefs(context).edit { putString(KEY_SENTENCE, text.trim()) }
++                    close()
++                    onDone(true)
++                },
++                close = close
++            )
++        }
++    }
++
++    override fun challenge(host: LockHost, onResult: (Boolean) -> Unit) {
++        val context = host.context
++        val target = sentence(context)
++        host.show { close ->
++            TextChallengeSheet(
++                title = context.getString(R.string.app_drawer_lock_typing_challenge_title),
++                prompt = target,
++                isPassword = false,
++                wrongText = context.getString(R.string.app_drawer_lock_typing_wrong),
++                check = { it.trim() == target },
++                onPass = { close(); onResult(true) },
++                close = close
++            )
++        }
++    }
++}
++
++/** Math: solve N questions; a wrong answer brings a new question after a short wait. */
++object MathLock : LockMethod {
++    override val id = "math"
++    override val titleRes = R.string.app_drawer_lock_math
++    override val descRes = R.string.app_drawer_lock_math_desc
++    const val KEY_COUNT = "APP_DRAWER_LOCK_MATH_COUNT"
++    const val KEY_LEVEL = "APP_DRAWER_LOCK_MATH_LEVEL"
++    const val COUNT_MIN = 1
++    const val COUNT_MAX = 10
++    private const val DEFAULT_COUNT = 3
++    private const val DEFAULT_LEVEL = 1
++    const val RETRY_SECONDS = 5
++    private val LEVEL_NAMES = listOf(R.string.app_drawer_lock_math_easy, R.string.app_drawer_lock_math_medium, R.string.app_drawer_lock_math_hard)
++
++    private fun count(context: Context) =
++        PatcherLock.prefs(context).getInt(KEY_COUNT, DEFAULT_COUNT).coerceIn(COUNT_MIN, COUNT_MAX)
++
++    private fun level(context: Context) =
++        PatcherLock.prefs(context).getInt(KEY_LEVEL, DEFAULT_LEVEL).coerceIn(0, LEVEL_NAMES.lastIndex)
++
++    override fun summary(context: Context) = context.getString(R.string.app_drawer_lock_math_summary,
++        count(context), context.getString(LEVEL_NAMES[level(context)]))
++
++    override fun unlockHint(context: Context) =
++        context.getResources().getQuantityString(R.plurals.app_drawer_lock_math_hint, count(context), count(context))
++
++    override fun setup(host: LockHost, onDone: (Boolean) -> Unit) {
++        val context = host.context
++        host.post { host.dialogs.showSliderDialog(context, context.getString(R.string.app_drawer_lock_math_count_title),
++            COUNT_MIN, COUNT_MAX, count(context)) { picked ->
++            PatcherLock.prefs(context).edit { putInt(KEY_COUNT, picked.coerceIn(COUNT_MIN, COUNT_MAX)) }
++            host.show { close ->
++                LockChoiceSheet(
++                    title = context.getString(R.string.app_drawer_lock_math_level_title),
++                    options = LEVEL_NAMES.map { LockChoice(context.getString(it), null) },
++                    selected = level(context),
++                    onPick = { index ->
++                        PatcherLock.prefs(context).edit { putInt(KEY_LEVEL, index) }
++                        close()
++                        onDone(true)
++                    }
++                )
++            }
++        } }
++    }
++
++    override fun challenge(host: LockHost, onResult: (Boolean) -> Unit) {
++        val context = host.context
++        val total = count(context)
++        val lvl = level(context)
++        host.show { close ->
++            MathChallengeSheet(
++                total = total,
++                newQuestion = { question(lvl) },
++                retrySeconds = RETRY_SECONDS,
++                onPass = { close(); onResult(true) },
++                close = close
++            )
++        }
++    }
++
++    /** A question and its answer. Easy: add/subtract under 40. Medium: 2-digit × 1-digit or three 2-digit terms. Hard: 2-digit × 2-digit or (a + b) × c. */
++    fun question(level: Int): Pair<String, Long> {
++        val r = Random.Default
++        return when (level) {
++            0 -> {
++                val a = r.nextInt(2, 21); val b = r.nextInt(2, 21)
++                if (r.nextBoolean()) "$a + $b" to (a + b).toLong()
++                else { val hi = maxOf(a, b); val lo = minOf(a, b); "$hi − $lo" to (hi - lo).toLong() }
++            }
++            1 -> if (r.nextBoolean()) {
++                val a = r.nextInt(12, 100); val b = r.nextInt(3, 10)
++                "$a × $b" to (a * b).toLong()
++            } else {
++                val a = r.nextInt(12, 100); val b = r.nextInt(12, 100); val c = r.nextInt(12, 100)
++                "$a + $b + $c" to (a + b + c).toLong()
++            }
++            else -> if (r.nextBoolean()) {
++                val a = r.nextInt(12, 100); val b = r.nextInt(12, 100)
++                "$a × $b" to (a.toLong() * b)
++            } else {
++                val a = r.nextInt(12, 100); val b = r.nextInt(12, 100); val c = r.nextInt(3, 10)
++                "($a + $b) × $c" to ((a + b).toLong() * c)
++            }
++        }
++    }
++}
+diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/lock/LockSheets.kt b/app/src/main/java/com/github/gezimos/inkos/ui/lock/LockSheets.kt
+new file mode 100644
+index 0000000..11cd0ce
+--- /dev/null
++++ b/app/src/main/java/com/github/gezimos/inkos/ui/lock/LockSheets.kt
+@@ -0,0 +1,293 @@
++package com.github.gezimos.inkos.ui.lock
++
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.heightIn
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.text.KeyboardActions
++import androidx.compose.foundation.text.KeyboardOptions
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.rounded.CheckBox
++import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
++import androidx.compose.material.icons.rounded.RadioButtonChecked
++import androidx.compose.material.icons.rounded.RadioButtonUnchecked
++import androidx.compose.material3.OutlinedTextField
++import androidx.compose.material3.Text
++import androidx.compose.material3.TextButton
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.LaunchedEffect
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableIntStateOf
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.res.pluralStringResource
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.text.input.ImeAction
++import androidx.compose.ui.text.input.KeyboardType
++import androidx.compose.ui.text.input.PasswordVisualTransformation
++import androidx.compose.ui.text.input.VisualTransformation
++import androidx.compose.ui.unit.dp
++import com.github.gezimos.inkos.R
++import com.github.gezimos.inkos.style.SettingsTheme
++import com.github.gezimos.inkos.style.Theme
++import com.github.gezimos.inkos.ui.compose.SettingsComposable
++import com.github.gezimos.inkos.ui.dialogs.SheetTitle
++import kotlinx.coroutines.delay
++
++// inkOS-Patcher: bottom sheets for PatcherLock (app-drawer-toggle patch), styled like inkOS's own.
++
++data class LockChoice(val title: String, val description: String?)
++
++@Composable
++fun LockChoiceSheet(title: String, options: List<LockChoice>, selected: Int, onPick: (Int) -> Unit) {
++    SheetTitle(title)
++    Column(modifier = Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
++        options.forEachIndexed { index, option ->
++            SettingsComposable.SettingsHomeItem(
++                title = option.title,
++                description = option.description,
++                imageVector = when {
++                    selected < 0 -> null // a plain list of actions, nothing is "current"
++                    index == selected -> Icons.Rounded.RadioButtonChecked
++                    else -> Icons.Rounded.RadioButtonUnchecked
++                },
++                horizontalPadding = 0.dp,
++                verticalPadding = 8.dp,
++                focusVerticalPadding = 16.dp,
++                onClick = { onPick(index) }
++            )
++        }
++    }
++}
++
++/** Checkboxes: tick none, one or several. [manyWarning] shows while two or more are ticked. */
++@Composable
++fun LockMultiChoiceSheet(
++    title: String,
++    note: String,
++    manyWarning: String,
++    options: List<LockChoice>,
++    initiallyChecked: Set<Int>,
++    onSave: (Set<Int>) -> Unit,
++    close: () -> Unit
++) {
++    var checked by remember { mutableStateOf(initiallyChecked) }
++    SheetTitle(title)
++    Column(modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
++        options.forEachIndexed { index, option ->
++            SettingsComposable.SettingsHomeItem(
++                title = option.title,
++                description = option.description,
++                imageVector = if (index in checked) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
++                horizontalPadding = 0.dp,
++                verticalPadding = 8.dp,
++                focusVerticalPadding = 16.dp,
++                onClick = { checked = if (index in checked) checked - index else checked + index }
++            )
++        }
++    }
++    BodyText(if (checked.size >= 2) manyWarning else note)
++    Buttons(cancelText = stringResource(R.string.cancel), onCancel = close,
++        confirmText = stringResource(R.string.btn_save), onConfirm = { onSave(checked) })
++}
++
++/** Days / hours / minutes; [onSave] gets the total in minutes (at least 1, at most [maxMinutes]). */
++@Composable
++fun DurationInputSheet(title: String, initialMinutes: Int, maxMinutes: Int, onSave: (Int) -> Unit, close: () -> Unit) {
++    var days by remember { mutableStateOf((initialMinutes / 1440).toString()) }
++    var hours by remember { mutableStateOf(((initialMinutes / 60) % 24).toString()) }
++    var minutes by remember { mutableStateOf((initialMinutes % 60).toString()) }
++    var invalid by remember { mutableStateOf(false) }
++    val digits: (String) -> String = { v -> v.filter { it.isDigit() }.take(4) }
++    fun trySave() {
++        val total = (days.toIntOrNull() ?: 0) * 1440 + (hours.toIntOrNull() ?: 0) * 60 + (minutes.toIntOrNull() ?: 0)
++        if (total in 1..maxMinutes) onSave(total) else invalid = true
++    }
++    SheetTitle(title)
++    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++        Column(modifier = Modifier.weight(1f)) {
++            LockTextField(value = days, onValueChange = { days = digits(it); invalid = false },
++                label = stringResource(R.string.app_drawer_lock_days_field), keyboardType = KeyboardType.Number, imeAction = ImeAction.Next)
++        }
++        Column(modifier = Modifier.weight(1f)) {
++            LockTextField(value = hours, onValueChange = { hours = digits(it); invalid = false },
++                label = stringResource(R.string.app_drawer_lock_hours_field), keyboardType = KeyboardType.Number, imeAction = ImeAction.Next)
++        }
++        Column(modifier = Modifier.weight(1f)) {
++            LockTextField(value = minutes, onValueChange = { minutes = digits(it); invalid = false },
++                label = stringResource(R.string.app_drawer_lock_minutes_field), keyboardType = KeyboardType.Number, onDone = { trySave() })
++        }
++    }
++    if (invalid) BodyText(stringResource(R.string.app_drawer_lock_duration_invalid, maxMinutes / 1440))
++    Buttons(cancelText = stringResource(R.string.cancel), onCancel = close,
++        confirmText = stringResource(R.string.btn_save), onConfirm = { trySave() })
++}
++
++@Composable
++fun LockConfirmSheet(
++    title: String,
++    message: String,
++    confirmText: String,
++    cancelText: String = stringResource(R.string.cancel),
++    onConfirm: () -> Unit,
++    close: () -> Unit
++) {
++    SheetTitle(title)
++    BodyText(message)
++    Buttons(cancelText = cancelText, onCancel = close, confirmText = confirmText, onConfirm = { close(); onConfirm() })
++}
++
++@Composable
++fun LockInputSheet(title: String, initialValue: String, onSave: (String) -> Unit, close: () -> Unit) {
++    var text by remember { mutableStateOf(initialValue) }
++    SheetTitle(title)
++    LockTextField(value = text, onValueChange = { text = it.replace("\n", " ") }, singleLine = false,
++        onDone = { if (text.isNotBlank()) onSave(text) })
++    Buttons(cancelText = stringResource(R.string.cancel), onCancel = close,
++        confirmText = stringResource(R.string.btn_save), onConfirm = { if (text.isNotBlank()) onSave(text) })
++}
++
++/** [onKeep] non-null (a password is already set): shows "Keep current". */
++@Composable
++fun PasswordSetupSheet(minLength: Int, onSave: (String) -> Unit, onKeep: (() -> Unit)?, close: () -> Unit) {
++    var first by remember { mutableStateOf("") }
++    var second by remember { mutableStateOf("") }
++    var error by remember { mutableStateOf<String?>(null) }
++    val tooShort = stringResource(R.string.app_drawer_lock_password_too_short, minLength)
++    val mismatch = stringResource(R.string.app_drawer_lock_password_mismatch)
++    fun trySave() {
++        error = when {
++            first.length < minLength -> tooShort
++            first != second -> mismatch
++            else -> null
++        }
++        if (error == null) onSave(first)
++    }
++    SheetTitle(stringResource(R.string.app_drawer_lock_set_password))
++    LockTextField(value = first, onValueChange = { first = it; error = null }, isPassword = true,
++        label = stringResource(R.string.app_drawer_lock_password_field), imeAction = ImeAction.Next)
++    LockTextField(value = second, onValueChange = { second = it; error = null }, isPassword = true,
++        label = stringResource(R.string.app_drawer_lock_password_again_field), onDone = { trySave() })
++    error?.let { BodyText(it) }
++    if (onKeep != null) {
++        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
++            TextButton(onClick = onKeep) {
++                Text(stringResource(R.string.app_drawer_lock_keep_password), color = Theme.colors.text, style = SettingsTheme.typography.button)
++            }
++        }
++    }
++    Buttons(cancelText = stringResource(R.string.cancel), onCancel = close,
++        confirmText = stringResource(R.string.btn_save), onConfirm = { trySave() })
++}
++
++/** One text answer: a password, or a sentence ([prompt]) to copy exactly. */
++@Composable
++fun TextChallengeSheet(
++    title: String,
++    prompt: String?,
++    isPassword: Boolean,
++    wrongText: String,
++    check: (String) -> Boolean,
++    onPass: () -> Unit,
++    close: () -> Unit
++) {
++    var text by remember { mutableStateOf("") }
++    var wrong by remember { mutableStateOf(false) }
++    fun submit() { if (check(text)) onPass() else wrong = true }
++    SheetTitle(title)
++    if (prompt != null) BodyText("“$prompt”")
++    LockTextField(value = text, onValueChange = { text = it.replace("\n", " "); wrong = false },
++        isPassword = isPassword, singleLine = isPassword, onDone = { submit() })
++    if (wrong) BodyText(wrongText)
++    Buttons(cancelText = stringResource(R.string.cancel), onCancel = close,
++        confirmText = stringResource(R.string.app_drawer_lock_unlock_button), onConfirm = { submit() })
++}
++
++@Composable
++fun MathChallengeSheet(
++    total: Int,
++    newQuestion: () -> Pair<String, Long>,
++    retrySeconds: Int,
++    onPass: () -> Unit,
++    close: () -> Unit
++) {
++    var solved by remember { mutableIntStateOf(0) }
++    var question by remember { mutableStateOf(newQuestion()) }
++    var text by remember { mutableStateOf("") }
++    var waitLeft by remember { mutableIntStateOf(0) }
++    var wrong by remember { mutableStateOf(false) }
++    LaunchedEffect(waitLeft) {
++        if (waitLeft > 0) { delay(1000); waitLeft -= 1 }
++    }
++    fun submit() {
++        if (waitLeft > 0) return
++        val answer = text.trim().toLongOrNull()
++        if (answer == question.second) {
++            solved += 1
++            wrong = false
++            if (solved >= total) { onPass(); return }
++        } else {
++            wrong = true
++            waitLeft = retrySeconds
++        }
++        question = newQuestion()
++        text = ""
++    }
++    SheetTitle(stringResource(R.string.app_drawer_lock_math_challenge_title))
++    BodyText(stringResource(R.string.app_drawer_lock_math_progress, solved, total))
++    Text(text = "${question.first} = ?", style = SettingsTheme.typography.title, color = Theme.colors.text,
++        modifier = Modifier.padding(vertical = 8.dp))
++    LockTextField(value = text, onValueChange = { v -> text = v.filter { it.isDigit() || it == '-' } },
++        keyboardType = KeyboardType.Number, onDone = { submit() })
++    if (waitLeft > 0) BodyText(pluralStringResource(R.plurals.app_drawer_lock_math_retry, waitLeft, waitLeft))
++    else if (wrong) BodyText(stringResource(R.string.app_drawer_lock_math_wrong))
++    Buttons(cancelText = stringResource(R.string.cancel), onCancel = close,
++        confirmText = stringResource(R.string.app_drawer_lock_math_check), onConfirm = { submit() })
++}
++
++@Composable
++private fun BodyText(text: String) {
++    Text(text = text, style = SettingsTheme.typography.item, color = Theme.colors.text,
++        modifier = Modifier.padding(vertical = 8.dp))
++}
++
++@Composable
++private fun LockTextField(
++    value: String,
++    onValueChange: (String) -> Unit,
++    isPassword: Boolean = false,
++    singleLine: Boolean = true,
++    label: String? = null,
++    keyboardType: KeyboardType = if (isPassword) KeyboardType.Password else KeyboardType.Text,
++    imeAction: ImeAction = ImeAction.Done,
++    onDone: () -> Unit = {}
++) {
++    OutlinedTextField(
++        value = value,
++        onValueChange = onValueChange,
++        singleLine = singleLine,
++        label = label?.let { { Text(it, color = Theme.colors.text) } },
++        visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
++        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
++        textStyle = SettingsTheme.typography.item.copy(color = Theme.colors.text),
++        keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction, autoCorrectEnabled = false),
++        keyboardActions = KeyboardActions(onDone = { onDone() })
++    )
++}
++
++@Composable
++private fun Buttons(cancelText: String, onCancel: () -> Unit, confirmText: String, onConfirm: () -> Unit) {
++    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.End) {
++        TextButton(onClick = onCancel) { Text(cancelText, color = Theme.colors.text, style = SettingsTheme.typography.button) }
++        Spacer(Modifier.width(8.dp))
++        TextButton(onClick = onConfirm) { Text(confirmText, color = Theme.colors.text, style = SettingsTheme.typography.button) }
++    }
++}
+diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/lock/PatcherLock.kt b/app/src/main/java/com/github/gezimos/inkos/ui/lock/PatcherLock.kt
+new file mode 100644
+index 0000000..c9bbd47
+--- /dev/null
++++ b/app/src/main/java/com/github/gezimos/inkos/ui/lock/PatcherLock.kt
+@@ -0,0 +1,256 @@
++package com.github.gezimos.inkos.ui.lock
++
++import android.content.Context
++import android.content.SharedPreferences
++import androidx.compose.runtime.Composable
++import androidx.core.content.edit
++import com.github.gezimos.inkos.R
++import com.github.gezimos.inkos.data.Prefs
++import com.github.gezimos.inkos.ui.AppDrawerToggle
++import com.github.gezimos.inkos.ui.dialogs.ComposeDialogManager
++
++/**
++ * inkOS-Patcher: "Lock App Drawer Setting" (app-drawer-toggle patch).
++ *
++ * The lock only bites while the app drawer is Off: turning it back on, changing the lock,
++ * restoring a backup or clearing all data first asks for an unlock method
++ * (password, timed wait, typing a sentence, math; drawer-lock-qr adds QR/barcode).
++ * Other patches call [isLocked] and [guard] for their own lockdown settings.
++ *
++ * Several methods can be ticked; then ANY one of them unlocks (the user picks which), so the
++ * lock is only as strong as the easiest one. The ids are stored comma-separated in
++ * [KEY_METHOD]; "" = no lock.
++ */
++object PatcherLock {
++    const val KEY_METHOD = "APP_DRAWER_LOCK_METHOD"
++    /** Epoch ms when a running timed wait ends; 0 = no wait running. Not backed up. */
++    const val KEY_WAIT_UNTIL = "APP_DRAWER_LOCK_WAIT_UNTIL"
++    const val METHOD_OFF = ""
++
++    /** Every unlock method, in the order the picker lists them. */
++    val METHODS: List<LockMethod> = listOf(
++        PasswordLock,
++        TimedLock,
++        TypingLock,
++        MathLock,
++        // drawer-lock-qr adds QrLock here
++    )
++
++    internal fun prefs(context: Context): SharedPreferences = Prefs(context).sharedPrefs
++
++    private fun storedIds(context: Context): List<String> =
++        (prefs(context).getString(KEY_METHOD, METHOD_OFF) ?: METHOD_OFF)
++            .split(',').map { it.trim() }.filter { it.isNotEmpty() }
++
++    /**
++     * The ticked methods, in picker order; empty when no lock is set. Ids that no longer exist
++     * (a patch was removed) fall back to typing, so a lock never silently turns off.
++     */
++    fun methods(context: Context): List<LockMethod> {
++        val ids = storedIds(context)
++        if (ids.isEmpty()) return emptyList()
++        return METHODS.filter { it.id in ids }.ifEmpty { listOf(TypingLock) }
++    }
++
++    /** True when the drawer is Off and a lock is set: lockdown settings need an unlock. */
++    fun isLocked(context: Context): Boolean =
++        methods(context).isNotEmpty() && !AppDrawerToggle.isEnabled(context)
++
++    /** The running wait's end, 0 if none. Tolerates a wrongly typed value (e.g. from an old backup). */
++    private fun waitUntil(prefs: SharedPreferences): Long =
++        try { prefs.getLong(KEY_WAIT_UNTIL, 0L) } catch (_: Exception) { prefs.edit { remove(KEY_WAIT_UNTIL) }; 0L }
++
++    fun isWaiting(context: Context): Boolean = waitUntil(prefs(context)) > 0L
++
++    fun waitRemainingMs(context: Context): Long {
++        val until = waitUntil(prefs(context))
++        return if (until <= 0L) 0L else (until - System.currentTimeMillis()).coerceAtLeast(0L)
++    }
++
++    internal fun startWait(context: Context, minutes: Int) =
++        prefs(context).edit { putLong(KEY_WAIT_UNTIL, System.currentTimeMillis() + minutes * 60_000L) }
++
++    fun cancelWait(context: Context) = prefs(context).edit { remove(KEY_WAIT_UNTIL) }
++
++    /** A timed wait that has run out turns the drawer back on. Called from [AppDrawerToggle.isEnabled]. */
++    fun settleWait(prefs: SharedPreferences) {
++        val until = waitUntil(prefs)
++        if (until > 0L && System.currentTimeMillis() >= until) {
++            prefs.edit {
++                putBoolean(AppDrawerToggle.PREF_KEY, true)
++                remove(KEY_WAIT_UNTIL)
++            }
++        }
++    }
++
++    /** Value shown on the "Lock App Drawer Setting" row, e.g. "Password + Math, 3 (Medium)". */
++    fun summary(context: Context): String {
++        val ms = methods(context)
++        if (ms.isEmpty()) return context.getString(R.string.app_drawer_lock_off)
++        if (isWaiting(context)) {
++            return context.getString(R.string.app_drawer_lock_wait_running, formatDuration(context, waitRemainingMs(context)))
++        }
++        return ms.joinToString(" + ") { it.summary(context) }
++    }
++
++    /** Ends "To turn it back on, you will need to ...": one hint, or several joined with "or". */
++    private fun unlockHint(context: Context, ms: List<LockMethod>): String =
++        ms.joinToString(context.getString(R.string.app_drawer_lock_or)) { it.unlockHint(context) }
++
++    /** One method: its challenge. Several: the user picks which one to pass first. */
++    private fun challenge(host: LockHost, ms: List<LockMethod>, onResult: (Boolean) -> Unit) {
++        if (ms.size == 1) { ms[0].challenge(host, onResult); return }
++        val context = host.context
++        host.show { close ->
++            LockChoiceSheet(
++                title = context.getString(R.string.app_drawer_lock_choose_title),
++                options = ms.map { LockChoice(context.getString(it.titleRes), it.unlockHint(context)) },
++                selected = -1,
++                onPick = { index -> close(); ms[index].challenge(host, onResult) }
++            )
++        }
++    }
++
++    /**
++     * Runs [action] now when not locked, otherwise only after an unlock passes.
++     * A timed wait never passes right away: the action is allowed once the drawer is back on.
++     */
++    fun guard(dialogs: ComposeDialogManager, action: () -> Unit) {
++        val context = dialogs.activity
++        val ms = methods(context)
++        if (ms.isEmpty() || !isLocked(context)) { action(); return }
++        challenge(LockHost(dialogs), ms) { passed ->
++            if (passed) dialogs.activity.window.decorView.post(action)
++        }
++    }
++
++    /** The "Enable App Drawer" switch: confirm before Off, unlock before On. [onChanged] refreshes the rows. */
++    fun requestDrawerEnabled(dialogs: ComposeDialogManager, want: Boolean, onChanged: () -> Unit) {
++        val context = dialogs.activity
++        val host = LockHost(dialogs)
++        val ms = methods(context)
++        if (!want) {
++            val message = if (ms.isEmpty()) context.getString(R.string.app_drawer_off_confirm_unlocked)
++                else context.getString(R.string.app_drawer_off_confirm_locked, unlockHint(context, ms))
++            host.show { close ->
++                LockConfirmSheet(
++                    title = context.getString(R.string.app_drawer_off_confirm_title),
++                    message = message,
++                    confirmText = context.getString(R.string.app_drawer_off_confirm_button),
++                    onConfirm = {
++                        cancelWait(context)
++                        AppDrawerToggle.setEnabled(context, false)
++                        onChanged()
++                    },
++                    close = close
++                )
++            }
++            return
++        }
++        if (ms.isEmpty() || AppDrawerToggle.isEnabled(context)) {
++            AppDrawerToggle.setEnabled(context, true)
++            onChanged()
++            return
++        }
++        challenge(host, ms) { passed ->
++            if (passed) {
++                cancelWait(context)
++                AppDrawerToggle.setEnabled(context, true)
++            }
++            onChanged()
++        }
++    }
++
++    /** The "Lock App Drawer Setting" row: tick methods and set them up. Guarded while locked. */
++    fun openSettings(dialogs: ComposeDialogManager, onChanged: () -> Unit) {
++        guard(dialogs) { showPicker(dialogs, onChanged) }
++    }
++
++    private fun showPicker(dialogs: ComposeDialogManager, onChanged: () -> Unit) {
++        val context = dialogs.activity
++        val host = LockHost(dialogs)
++        val currentIds = storedIds(context)
++        val checked = METHODS.indices.filter { METHODS[it].id in currentIds }.toSet()
++        host.show { close ->
++            LockMultiChoiceSheet(
++                title = context.getString(R.string.app_drawer_lock_dialog_title),
++                note = context.getString(R.string.app_drawer_lock_none_note),
++                manyWarning = context.getString(R.string.app_drawer_lock_many_warning),
++                options = METHODS.map { LockChoice(context.getString(it.titleRes), context.getString(it.descRes)) },
++                initiallyChecked = checked,
++                onSave = { picked ->
++                    close()
++                    val chosen = METHODS.filterIndexed { i, _ -> i in picked }
++                    setUpInOrder(host, chosen, 0) { ok ->
++                        if (ok) setMethods(context, chosen)
++                        onChanged()
++                    }
++                },
++                close = close
++            )
++        }
++    }
++
++    /** Runs each method's setup one after another; stops (nothing saved) if one is cancelled. */
++    private fun setUpInOrder(host: LockHost, ms: List<LockMethod>, index: Int, onDone: (Boolean) -> Unit) {
++        if (index >= ms.size) { onDone(true); return }
++        ms[index].setup(host) { ok ->
++            if (ok) setUpInOrder(host, ms, index + 1, onDone) else onDone(false)
++        }
++    }
++
++    private fun setMethods(context: Context, ms: List<LockMethod>) {
++        prefs(context).edit {
++            putString(KEY_METHOD, ms.joinToString(",") { it.id })
++            remove(KEY_WAIT_UNTIL)
++        }
++    }
++
++    /** "2 d 3 h", "4 h 10 min", "12 min", "less than 1 min". */
++    fun formatDuration(context: Context, ms: Long): String {
++        val totalMin = (ms + 59_999L) / 60_000L
++        if (totalMin < 1L) return context.getString(R.string.app_drawer_lock_less_than_minute)
++        val days = totalMin / (24 * 60)
++        val hours = (totalMin / 60) % 24
++        val minutes = totalMin % 60
++        val parts = mutableListOf<String>()
++        if (days > 0) parts += context.getString(R.string.app_drawer_lock_days, days.toInt())
++        if (hours > 0) parts += context.getString(R.string.app_drawer_lock_hours, hours.toInt())
++        if (minutes > 0 && days == 0L) parts += context.getString(R.string.app_drawer_lock_minutes, minutes.toInt())
++        return parts.joinToString(" ")
++    }
++}
++
++/** One way to unlock. [setup] and [challenge] report back through their callbacks. */
++interface LockMethod {
++    val id: String
++    val titleRes: Int
++    val descRes: Int
++
++    /** Short value for the settings row, e.g. "Password" or "Wait 1 h". */
++    fun summary(context: Context): String
++
++    /** Ends the sentence "To turn it back on, you will need to ...", e.g. "enter your password". */
++    fun unlockHint(context: Context): String
++
++    /** Asks for this method's settings, starting from the current ones; [onDone] (true) when ready to use. */
++    fun setup(host: LockHost, onDone: (Boolean) -> Unit)
++
++    /** Asks the user to unlock; [onResult] (true) when they passed. Not called when the sheet is swiped away. */
++    fun challenge(host: LockHost, onResult: (Boolean) -> Unit)
++}
++
++/** Shows lock sheets one after another through inkOS's own bottom sheets. */
++class LockHost(val dialogs: ComposeDialogManager) {
++    val context: Context get() = dialogs.activity
++
++    /** Shows [content] once any open sheet is gone; [content] gets a close function. */
++    fun show(content: @Composable (close: () -> Unit) -> Unit) {
++        post { dialogs.showSheet { content { dialogs.dismissAll() } } }
++    }
++
++    /** Runs [block] after the current sheet has finished closing. */
++    fun post(block: () -> Unit) {
++        dialogs.activity.window.decorView.post(block)
++    }
++}
 diff --git a/app/src/main/res/values/strings_app_drawer_toggle.xml b/app/src/main/res/values/strings_app_drawer_toggle.xml
 new file mode 100644
-index 0000000..9b47942
+index 0000000..a256a7f
 --- /dev/null
 +++ b/app/src/main/res/values/strings_app_drawer_toggle.xml
-@@ -0,0 +1,6 @@
+@@ -0,0 +1,90 @@
 +<?xml version="1.0" encoding="utf-8"?>
 +<!-- inkOS-Patcher: app-drawer-toggle patch. Kept out of strings.xml so upstream edits never conflict. -->
 +<resources>
 +    <string name="app_drawer_toggle_title">Enable App Drawer ✦</string>
 +    <string name="desc_app_drawer_toggle">Off: gestures and keys that open the drawer do nothing. Search still works.</string>
++
++    <!-- Confirmation before turning the drawer off -->
++    <string name="app_drawer_off_confirm_title">Turn off the App Drawer?</string>
++    <string name="app_drawer_off_confirm_unlocked">Gestures and keys that open the drawer will do nothing. You can turn it back on here at any time.</string>
++    <string name="app_drawer_off_confirm_locked">Gestures and keys that open the drawer will do nothing. To turn it back on, you will need to %1$s.</string>
++    <string name="app_drawer_off_confirm_button">Turn off</string>
++
++    <!-- Lock App Drawer Setting -->
++    <string name="app_drawer_lock_title">Lock App Drawer Setting ✦</string>
++    <string name="desc_app_drawer_lock">While the drawer is off, turning it back on, changing this lock, restoring a backup or clearing data needs one of these unlocks</string>
++    <string name="app_drawer_lock_dialog_title">Lock App Drawer Setting</string>
++    <string name="app_drawer_lock_off">Off</string>
++    <string name="app_drawer_lock_off_desc">The drawer can be turned back on with one tap.</string>
++    <string name="app_drawer_lock_none_note">Tick one or more. With none ticked, there is no lock.</string>
++    <string name="app_drawer_lock_many_warning">⚠ With more than one ticked, any one of them unlocks: the lock is only as strong as the easiest one.</string>
++    <string name="app_drawer_lock_choose_title">Unlock with</string>
++    <string name="app_drawer_lock_or">" or "</string>
++    <string name="app_drawer_lock_unlock_button">Unlock</string>
++    <string name="app_drawer_lock_wait_running">On in %1$s</string>
++    <string name="app_drawer_lock_less_than_minute">less than 1 min</string>
++    <string name="app_drawer_lock_days">%1$d d</string>
++    <string name="app_drawer_lock_hours">%1$d h</string>
++    <string name="app_drawer_lock_minutes">%1$d min</string>
++
++    <string name="app_drawer_lock_password">Password</string>
++    <string name="app_drawer_lock_password_desc">Type a password you set.</string>
++    <string name="app_drawer_lock_password_hint">enter your password</string>
++    <string name="app_drawer_lock_set_password">Set a password</string>
++    <string name="app_drawer_lock_enter_password">Enter your password</string>
++    <string name="app_drawer_lock_password_field">Password</string>
++    <string name="app_drawer_lock_password_again_field">Type it again</string>
++    <string name="app_drawer_lock_password_too_short">Pick a password with at least %1$d characters.</string>
++    <string name="app_drawer_lock_password_mismatch">The two passwords do not match.</string>
++    <string name="app_drawer_lock_wrong_password">That password is wrong.</string>
++    <string name="app_drawer_lock_keep_password">Keep current password</string>
++
++    <string name="app_drawer_lock_timed">Timed wait</string>
++    <string name="app_drawer_lock_timed_desc">Ask to unlock, then wait. The drawer turns on by itself when the wait ends.</string>
++    <string name="app_drawer_lock_timed_summary">Wait %1$s</string>
++    <string name="app_drawer_lock_timed_hint">wait %1$s</string>
++    <string name="app_drawer_lock_timed_dialog_title">How long to wait</string>
++    <string name="app_drawer_lock_timed_custom">Custom…</string>
++    <string name="app_drawer_lock_timed_custom_desc">Pick your own days, hours and minutes</string>
++    <string name="app_drawer_lock_timed_custom_title">Custom wait</string>
++    <string name="app_drawer_lock_days_field">Days</string>
++    <string name="app_drawer_lock_hours_field">Hours</string>
++    <string name="app_drawer_lock_minutes_field">Minutes</string>
++    <string name="app_drawer_lock_duration_invalid">Pick at least 1 minute and at most %1$d days.</string>
++    <string name="app_drawer_lock_timed_start_title">Start the wait?</string>
++    <string name="app_drawer_lock_timed_start_message">The App Drawer turns back on by itself in %1$s. You can cancel the wait before then.</string>
++    <string name="app_drawer_lock_timed_start_button">Start</string>
++    <string name="app_drawer_lock_timed_running_title">Waiting</string>
++    <string name="app_drawer_lock_timed_running_message">The App Drawer turns back on in %1$s.</string>
++    <string name="app_drawer_lock_timed_cancel_button">Cancel wait</string>
++    <string name="app_drawer_lock_timed_keep_button">Keep waiting</string>
++
++    <string name="app_drawer_lock_typing">Type a sentence</string>
++    <string name="app_drawer_lock_typing_desc">Type a long sentence exactly.</string>
++    <string name="app_drawer_lock_typing_hint">type a sentence exactly</string>
++    <string name="app_drawer_lock_typing_dialog_title">Sentence to type</string>
++    <string name="app_drawer_lock_typing_challenge_title">Type this exactly</string>
++    <string name="app_drawer_lock_typing_wrong">Not quite. Type it exactly, with the same capitals and punctuation.</string>
++    <string name="app_drawer_lock_typing_default">I am turning the app drawer back on because I chose to, not out of habit.</string>
++
++    <string name="app_drawer_lock_math">Math</string>
++    <string name="app_drawer_lock_math_desc">Solve a few math questions.</string>
++    <string name="app_drawer_lock_math_summary">Math, %1$d (%2$s)</string>
++    <plurals name="app_drawer_lock_math_hint">
++        <item quantity="one">solve %1$d math question</item>
++        <item quantity="other">solve %1$d math questions</item>
++    </plurals>
++    <string name="app_drawer_lock_math_count_title">Questions to solve</string>
++    <string name="app_drawer_lock_math_level_title">Difficulty</string>
++    <string name="app_drawer_lock_math_easy">Easy</string>
++    <string name="app_drawer_lock_math_medium">Medium</string>
++    <string name="app_drawer_lock_math_hard">Hard</string>
++    <string name="app_drawer_lock_math_challenge_title">Solve to unlock</string>
++    <string name="app_drawer_lock_math_progress">%1$d of %2$d solved</string>
++    <string name="app_drawer_lock_math_check">Check</string>
++    <string name="app_drawer_lock_math_wrong">Wrong answer. Here is a new question.</string>
++    <plurals name="app_drawer_lock_math_retry">
++        <item quantity="one">Wrong answer. Try again in %1$d second.</item>
++        <item quantity="other">Wrong answer. Try again in %1$d seconds.</item>
++    </plurals>
 +</resources>
 -- 
 2.54.0.windows.1
