@@ -1,0 +1,481 @@
+From f6643d2c82388593a20d5333f49a2fa3c5de77ba Mon Sep 17 00:00:00 2001
+From: inkOS Patcher <inkos-patcher@example.invalid>
+Date: Mon, 30 Nov 2026 11:56:02 -0600
+Subject: [PATCH] Avoid logging notification and pinned shortcut identifiers
+
+---
+ .../com/github/gezimos/common/CrashHandler.kt | 33 ++++---------------
+ .../com/github/gezimos/inkos/MainViewModel.kt | 10 +++---
+ .../gezimos/inkos/PinShortcutActivity.kt      |  4 +--
+ .../gezimos/inkos/helper/IconUtility.kt       | 14 ++++----
+ .../inkos/helper/PinnedShortcutUtility.kt     | 14 ++++----
+ .../gezimos/inkos/helper/SystemUtils.kt       |  8 ++---
+ .../inkos/services/NotificationManager.kt     |  4 +--
+ .../inkos/services/NotificationService.kt     | 16 ++++-----
+ .../ui/notifications/SimpleTrayFragment.kt    | 12 +++----
+ 9 files changed, 48 insertions(+), 67 deletions(-)
+
+diff --git a/app/src/main/java/com/github/gezimos/common/CrashHandler.kt b/app/src/main/java/com/github/gezimos/common/CrashHandler.kt
+index d70461e..49586f1 100644
+--- a/app/src/main/java/com/github/gezimos/common/CrashHandler.kt
++++ b/app/src/main/java/com/github/gezimos/common/CrashHandler.kt
+@@ -11,9 +11,7 @@ import androidx.annotation.RequiresApi
+ import androidx.core.content.FileProvider
+ import com.github.gezimos.inkos.CrashReportActivity
+ import java.io.File
+-import java.io.FileInputStream
+ import java.io.FileWriter
+-import java.io.InputStreamReader
+ import java.io.PrintWriter
+ import java.text.SimpleDateFormat
+ import java.util.Date
+@@ -47,27 +45,9 @@ class CrashHandler(private val context: Context) : Thread.UncaughtExceptionHandl
+                 val crashDir = File(context.filesDir, "crash_logs")  // Internal storage
+                 if (!crashDir.exists()) crashDir.mkdirs()
+
+-                val crashFile = File(crashDir, "${packageInfo.packageName}-crash-report.txt")
+-
+-                // Check if the file exists before attempting to read
+-                if (crashFile.exists()) {
+-                    // Read the content of the file
+-                    val fileInputStream = FileInputStream(crashFile)
+-                    val inputStreamReader = InputStreamReader(fileInputStream)
+-                    val stringBuilder = StringBuilder()
+-
+-                    // Read the file line by line
+-                    inputStreamReader.forEachLine { stringBuilder.append(it).append("\n") }
+-
+-                    // Log the content of the crash report file
+-                    Log.d("CrashHandler", "Crash Report Content:\n${stringBuilder}")
+-                } else {
+-                    Log.e("CrashHandler", "Crash report file does not exist.")
+-                }
+-
+                 File(crashDir, "${packageInfo.packageName}-crash-report.txt")
+             } catch (e: Exception) {
+-                Log.e("CrashHandler", "Error determining crash log file location: ${e.message}")
++                Log.e("CrashHandler", "Error determining crash log file location (${e.javaClass.simpleName})")
+                 return null // Return null if something goes wrong
+             }
+
+@@ -87,7 +67,7 @@ class CrashHandler(private val context: Context) : Thread.UncaughtExceptionHandl
+
+     @RequiresApi(Build.VERSION_CODES.P)
+     override fun uncaughtException(thread: Thread, exception: Throwable) {
+-        Log.e("CrashHandler", "Caught exception: ${exception.message}", exception)
++        Log.e("CrashHandler", "Caught exception (${exception.javaClass.simpleName})")
+
+         // Step 1: Save custom crash log
+         saveCrashLog(exception)
+@@ -147,7 +127,7 @@ class CrashHandler(private val context: Context) : Thread.UncaughtExceptionHandl
+
+             File(crashDir, "${packageInfo.packageName}-crash-report.txt")
+         } catch (e: Exception) {
+-            Log.e("CrashHandler", "Error determining crash log file location: ${e.message}")
++            Log.e("CrashHandler", "Error determining crash log file location (${e.javaClass.simpleName})")
+             // In case of error, use a default file name
+             File(context.filesDir, "default-crash-report.txt")
+         }
+@@ -162,11 +142,12 @@ class CrashHandler(private val context: Context) : Thread.UncaughtExceptionHandl
+                     printWriter.println("\n=== Recent User Actions ===")
+                     userActions.forEach { printWriter.println(it) }
+                     printWriter.println("\n=== Crash Stack Trace ===")
+-                    exception.printStackTrace(printWriter)
++                    printWriter.println(exception.javaClass.name)
++                    exception.stackTrace.forEach { printWriter.println("\tat $it") }
+                 }
+             }
+         } catch (e: Exception) {
+-            Log.e("CrashHandler", "Error writing crash log: ${e.message}")
++            Log.e("CrashHandler", "Error writing crash log (${e.javaClass.simpleName})")
+         }
+         return logFile
+     }
+@@ -186,7 +167,7 @@ class CrashHandler(private val context: Context) : Thread.UncaughtExceptionHandl
+                 CPU: ${Build.SUPPORTED_ABIS.joinToString()}
+             """.trimIndent()
+         } catch (e: Exception) {
+-            "Device Info Unavailable: ${e.message}"
++            "Device info unavailable (${e.javaClass.simpleName})"
+         }
+     }
+
+diff --git a/app/src/main/java/com/github/gezimos/inkos/MainViewModel.kt b/app/src/main/java/com/github/gezimos/inkos/MainViewModel.kt
+index d8478b0..3540b6f 100644
+--- a/app/src/main/java/com/github/gezimos/inkos/MainViewModel.kt
++++ b/app/src/main/java/com/github/gezimos/inkos/MainViewModel.kt
+@@ -1684,7 +1684,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+     ) {
+         try {
+             launcher.startShortcut(packageName, shortcutId, null, null, userHandle)
+-            CrashHandler.logUserAction("$packageName Shortcut $shortcutId Launched")
++            CrashHandler.logUserAction("Shortcut launched")
+             // Remove from newly installed apps when launched
+             val newlyInstalled = prefs.newlyInstalledApps.toMutableSet()
+             newlyInstalled.remove(packageName)
+@@ -1693,7 +1693,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+             // Try with current user handle as fallback
+             try {
+                 launcher.startShortcut(packageName, shortcutId, null, null, Process.myUserHandle())
+-                CrashHandler.logUserAction("$packageName Shortcut $shortcutId Launched")
++                CrashHandler.logUserAction("Shortcut launched")
+                 val newlyInstalled = prefs.newlyInstalledApps.toMutableSet()
+                 newlyInstalled.remove(packageName)
+                 prefs.newlyInstalledApps = newlyInstalled
+@@ -1701,7 +1701,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+                 appContext.showShortToast("Unable to launch shortcut")
+             }
+         } catch (e: Exception) {
+-            android.util.Log.e("MainViewModel", "Failed to launch shortcut: ${e.message}")
++            android.util.Log.e("MainViewModel", "Failed to launch shortcut (${e.javaClass.simpleName})")
+             try {
+                 val activityInfo = launcher.getActivityList(packageName, userHandle)
+                 if (activityInfo.isNotEmpty()) {
+@@ -1724,7 +1724,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+     ) {
+         try {
+             launcher.startMainActivity(component, userHandle, null, null)
+-            CrashHandler.logUserAction("${component.packageName} App Launched")
++            CrashHandler.logUserAction("App launched")
+             // Remove from newly installed apps when launched
+             val newlyInstalled = prefs.newlyInstalledApps.toMutableSet()
+             newlyInstalled.remove(component.packageName)
+@@ -1732,7 +1732,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
+         } catch (_: SecurityException) {
+             try {
+                 launcher.startMainActivity(component, Process.myUserHandle(), null, null)
+-                CrashHandler.logUserAction("${component.packageName} App Launched")
++                CrashHandler.logUserAction("App launched")
+                 // Remove from newly installed apps when launched
+                 val newlyInstalled = prefs.newlyInstalledApps.toMutableSet()
+                 newlyInstalled.remove(component.packageName)
+diff --git a/app/src/main/java/com/github/gezimos/inkos/PinShortcutActivity.kt b/app/src/main/java/com/github/gezimos/inkos/PinShortcutActivity.kt
+index 24ce580..fe7887d 100644
+--- a/app/src/main/java/com/github/gezimos/inkos/PinShortcutActivity.kt
++++ b/app/src/main/java/com/github/gezimos/inkos/PinShortcutActivity.kt
+@@ -158,7 +158,7 @@ class PinShortcutActivity : AppCompatActivity() {
+                 // Generate a unique ID for this shortcut
+                 val shortcutId = "legacy_${System.currentTimeMillis()}"
+                 
+-                Log.d(TAG, "Legacy shortcut creation: $packageName/$shortcutId ($shortcutName)")
++                Log.d(TAG, "Creating a legacy shortcut")
+                 
+                 // Store as a pinned shortcut
+                 val added = PinnedShortcutUtility.addPinnedShortcut(
+@@ -220,7 +220,7 @@ class PinShortcutActivity : AppCompatActivity() {
+                 
+                 val shortcutId = "install_${System.currentTimeMillis()}"
+                 
+-                Log.d(TAG, "Install shortcut: $packageName/$shortcutId ($shortcutName)")
++                Log.d(TAG, "Installing a shortcut")
+                 
+                 val added = PinnedShortcutUtility.addPinnedShortcut(
+                     context = this,
+diff --git a/app/src/main/java/com/github/gezimos/inkos/helper/IconUtility.kt b/app/src/main/java/com/github/gezimos/inkos/helper/IconUtility.kt
+index 497171b..44bede5 100644
+--- a/app/src/main/java/com/github/gezimos/inkos/helper/IconUtility.kt
++++ b/app/src/main/java/com/github/gezimos/inkos/helper/IconUtility.kt
+@@ -321,7 +321,7 @@ object IconUtility {
+             bitmapCache.put(cacheKey, bitmap)
+             bitmap
+         } catch (e: Exception) {
+-            Log.e(TAG, "Error getting inkOS full icon bitmap", e)
++            Log.e(TAG, "Error getting inkOS full icon bitmap (${e.javaClass.simpleName})")
+             null
+         }
+     }
+@@ -408,16 +408,16 @@ object IconUtility {
+                     }
+                 }
+             } catch (e: Exception) {
+-                Log.w(TAG, "LauncherApps icon failed for $packageName, falling back to PackageManager", e)
++                Log.w(TAG, "LauncherApps icon lookup failed, falling back to PackageManager (${e.javaClass.simpleName})")
+             }
+         }
+         return try {
+             context.packageManager.getApplicationIcon(packageName)
+         } catch (e: PackageManager.NameNotFoundException) {
+-            Log.w(TAG, "Package not found for icon: $packageName", e)
++            Log.w(TAG, "Package not found during icon lookup (${e.javaClass.simpleName})")
+             null
+         } catch (e: Exception) {
+-            Log.e(TAG, "Error getting source icon for $packageName", e)
++            Log.e(TAG, "Error getting the source icon (${e.javaClass.simpleName})")
+             null
+         }
+     }
+@@ -933,7 +933,7 @@ object IconUtility {
+             val file = java.io.File(dir, shortcutIconFileName(packageName, shortcutId))
+             file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+         } catch (e: Exception) {
+-            Log.w(TAG, "Could not save shortcut icon for $packageName/$shortcutId", e)
++            Log.w(TAG, "Could not save shortcut icon (${e.javaClass.simpleName})")
+         }
+     }
+
+@@ -948,7 +948,7 @@ object IconUtility {
+                 }
+             }
+         } catch (e: Exception) {
+-            Log.w(TAG, "Could not clean shortcut icons for $packageName", e)
++            Log.w(TAG, "Could not clean shortcut icons (${e.javaClass.simpleName})")
+         }
+     }
+
+@@ -1006,7 +1006,7 @@ object IconUtility {
+                 } else null
+             } else null
+         } catch (e: Exception) {
+-            Log.w(TAG, "Shortcut icon query failed for $packageName/$shortcutId", e)
++            Log.w(TAG, "Shortcut icon query failed (${e.javaClass.simpleName})")
+             null
+         }
+
+diff --git a/app/src/main/java/com/github/gezimos/inkos/helper/PinnedShortcutUtility.kt b/app/src/main/java/com/github/gezimos/inkos/helper/PinnedShortcutUtility.kt
+index 4d57a1c..d22fd84 100644
+--- a/app/src/main/java/com/github/gezimos/inkos/helper/PinnedShortcutUtility.kt
++++ b/app/src/main/java/com/github/gezimos/inkos/helper/PinnedShortcutUtility.kt
+@@ -29,7 +29,7 @@ object PinnedShortcutUtility {
+             val type = object : TypeToken<Set<PinnedShortcutData>>() {}.type
+             gson.fromJson(json, type) ?: emptySet()
+         } catch (e: Exception) {
+-            Log.e(TAG, "Error parsing pinned shortcuts", e)
++            Log.e(TAG, "Error parsing pinned shortcuts (${e.javaClass.simpleName})")
+             emptySet()
+         }
+     }
+@@ -55,13 +55,13 @@ object PinnedShortcutUtility {
+         
+         // Check if already exists
+         if (shortcuts.any { it.packageName == packageName && it.shortcutId == shortcutId && it.userHandle == userHandle.toString() }) {
+-            Log.d(TAG, "Shortcut already pinned: $packageName/$shortcutId")
++            Log.d(TAG, "Shortcut already pinned")
+             return false
+         }
+         
+         shortcuts.add(newShortcut)
+         savePinnedShortcuts(context, shortcuts)
+-        Log.d(TAG, "Pinned shortcut added: $packageName/$shortcutId")
++        Log.d(TAG, "Pinned shortcut added")
+
+         val prefs = Prefs(context)
+         if (prefs.hasSelectedAppShortcutsBeenSet()) {
+@@ -102,7 +102,7 @@ object PinnedShortcutUtility {
+         
+         if (removed) {
+             savePinnedShortcuts(context, shortcuts)
+-            Log.d(TAG, "Pinned shortcut removed from our storage: $packageName/$shortcutId")
++            Log.d(TAG, "Pinned shortcut removed from storage")
+             
+             val prefs = Prefs(context)
+             if (prefs.hasSelectedAppShortcutsBeenSet()) {
+@@ -148,9 +148,9 @@ object PinnedShortcutUtility {
+                 ?: emptyList()
+             
+             launcherApps.pinShortcuts(packageName, remainingIds, userHandle)
+-            Log.d(TAG, "Unpinned shortcut from system: $packageName/$shortcutId")
++            Log.d(TAG, "Unpinned shortcut from system")
+         } catch (e: Exception) {
+-            Log.e(TAG, "Failed to unpin from system: $packageName/$shortcutId", e)
++            Log.e(TAG, "Failed to unpin shortcut from system (${e.javaClass.simpleName})")
+         }
+     }
+     fun isPinned(
+@@ -229,7 +229,7 @@ object PinnedShortcutUtility {
+                 }
+             }
+         } catch (e: Exception) {
+-            Log.w(TAG, "Could not pre-save shortcut icon for ${shortcutInfo.id}", e)
++            Log.w(TAG, "Could not pre-save shortcut icon (${e.javaClass.simpleName})")
+         }
+
+         // Add to our pinned shortcuts
+diff --git a/app/src/main/java/com/github/gezimos/inkos/helper/SystemUtils.kt b/app/src/main/java/com/github/gezimos/inkos/helper/SystemUtils.kt
+index f65d591..2d1ad99 100644
+--- a/app/src/main/java/com/github/gezimos/inkos/helper/SystemUtils.kt
++++ b/app/src/main/java/com/github/gezimos/inkos/helper/SystemUtils.kt
+@@ -122,7 +122,7 @@ suspend fun getAppsList(
+                             }
+                         }
+                     } catch (e: Exception) {
+-                        Log.d("appList", "error retrieving shortcuts: ${e.message}")
++                        Log.d("appList", "error retrieving shortcuts: ${e.javaClass.simpleName}")
+                     }
+                 }
+             }
+@@ -183,7 +183,7 @@ fun getAllAppShortcuts(context: Context): List<AppShortcutInfo> {
+             }
+         }
+     } catch (e: Exception) {
+-        Log.d("SystemUtils", "Error getting system shortcuts: ${e.message}")
++        Log.d("SystemUtils", "Error getting system shortcuts: ${e.javaClass.simpleName}")
+     }
+     
+     try {
+@@ -202,7 +202,7 @@ fun getAllAppShortcuts(context: Context): List<AppShortcutInfo> {
+             }
+         }
+     } catch (e: Exception) {
+-        Log.d("SystemUtils", "Error getting pinned shortcuts: ${e.message}")
++        Log.d("SystemUtils", "Error getting pinned shortcuts: ${e.javaClass.simpleName}")
+     }
+     
+     return shortcuts.sortedBy { it.label.lowercase() }
+@@ -256,7 +256,7 @@ fun getShortcutAsAppListItem(
+             shortcutId = shortcutId
+         )
+     } catch (e: Exception) {
+-        Log.d("SystemUtils", "Error getting shortcut: ${e.message}")
++        Log.d("SystemUtils", "Error getting shortcut: ${e.javaClass.simpleName}")
+         null
+     }
+ }
+diff --git a/app/src/main/java/com/github/gezimos/inkos/services/NotificationManager.kt b/app/src/main/java/com/github/gezimos/inkos/services/NotificationManager.kt
+index 9184174..36243ff 100644
+--- a/app/src/main/java/com/github/gezimos/inkos/services/NotificationManager.kt
++++ b/app/src/main/java/com/github/gezimos/inkos/services/NotificationManager.kt
+@@ -190,7 +190,7 @@ class NotificationManager private constructor(private val context: Context) {
+             val json = Gson().toJson(mapToSave)
+             file.writeText(json)
+         } catch (e: Exception) {
+-            Log.e(TAG, "Failed to save conversation notifications", e)
++            Log.e(TAG, "Failed to save conversation notifications (${e.javaClass.simpleName})")
+         }
+     }
+
+@@ -211,7 +211,7 @@ class NotificationManager private constructor(private val context: Context) {
+             }
+             _conversationNotificationsState.value = getConversationNotifications()
+         } catch (e: Exception) {
+-            Log.e(TAG, "Failed to restore conversation notifications", e)
++            Log.e(TAG, "Failed to restore conversation notifications (${e.javaClass.simpleName})")
+         }
+     }
+
+diff --git a/app/src/main/java/com/github/gezimos/inkos/services/NotificationService.kt b/app/src/main/java/com/github/gezimos/inkos/services/NotificationService.kt
+index 392a5ee..2ecae38 100644
+--- a/app/src/main/java/com/github/gezimos/inkos/services/NotificationService.kt
++++ b/app/src/main/java/com/github/gezimos/inkos/services/NotificationService.kt
+@@ -40,7 +40,7 @@ class NotificationService : NotificationListenerService() {
+
+             _sbnState.value = activeNotifications?.toList() ?: emptyList()
+         } catch (e: SecurityException) {
+-            android.util.Log.w("NotificationService", "Listener not yet authorized", e)
++            android.util.Log.w("NotificationService", "Listener not yet authorized (${e.javaClass.simpleName})")
+         }
+
+         com.github.gezimos.inkos.widget.NotificationWidget.requestUpdate(applicationContext)
+@@ -67,7 +67,7 @@ class NotificationService : NotificationListenerService() {
+
+         try {
+             _sbnState.value = activeNotifications?.toList() ?: emptyList()
+-        } catch (e: Exception) { android.util.Log.w("NotificationService", "sbnState update failed", e) }
++        } catch (e: Exception) { android.util.Log.w("NotificationService", "sbnState update failed (${e.javaClass.simpleName})") }
+
+         // Update notification widget synchronously
+         com.github.gezimos.inkos.widget.NotificationWidget.requestUpdate(applicationContext)
+@@ -91,7 +91,7 @@ class NotificationService : NotificationListenerService() {
+
+         try {
+             _sbnState.value = getActiveNotifications()?.toList() ?: emptyList()
+-        } catch (e: Exception) { android.util.Log.w("NotificationService", "sbnState update failed", e) }
++        } catch (e: Exception) { android.util.Log.w("NotificationService", "sbnState update failed (${e.javaClass.simpleName})") }
+
+         // Update notification widget synchronously
+         com.github.gezimos.inkos.widget.NotificationWidget.requestUpdate(applicationContext)
+@@ -141,7 +141,7 @@ class NotificationService : NotificationListenerService() {
+                 action.actionIntent.send()
+                 true
+             } catch (e: Exception) {
+-                android.util.Log.e("NotificationService", "Failed to execute action", e)
++                android.util.Log.e("NotificationService", "Failed to execute action (${e.javaClass.simpleName})")
+                 false
+             }
+         }
+@@ -174,7 +174,7 @@ class NotificationService : NotificationListenerService() {
+                                 try {
+                                     service.cancelNotification(sbn.key)
+                                 } catch (e: Exception) {
+-                                    android.util.Log.e("NotificationService", "Failed to dismiss grouped notification: ${sbn.key}", e)
++                                    android.util.Log.e("NotificationService", "Failed to dismiss grouped notification (${e.javaClass.simpleName})")
+                                 }
+                             }
+                             
+@@ -188,7 +188,7 @@ class NotificationService : NotificationListenerService() {
+                                 try {
+                                     service.cancelNotification(groupSummary.key)
+                                 } catch (e: Exception) {
+-                                    android.util.Log.e("NotificationService", "Failed to dismiss group summary: ${groupSummary.key}", e)
++                                    android.util.Log.e("NotificationService", "Failed to dismiss group summary (${e.javaClass.simpleName})")
+                                 }
+                             }
+                             
+@@ -202,7 +202,7 @@ class NotificationService : NotificationListenerService() {
+                         false
+                     }
+                 } catch (e: Exception) {
+-                    android.util.Log.e("NotificationService", "Failed to dismiss notification: $notificationKey", e)
++                    android.util.Log.e("NotificationService", "Failed to dismiss notification (${e.javaClass.simpleName})")
+                     false
+                 }
+             }
+@@ -385,7 +385,7 @@ class NotificationService : NotificationListenerService() {
+                 true
+             } ?: false
+         } catch (e: Exception) {
+-            android.util.Log.e("NotificationService", "Failed to send conversation intent", e)
++            android.util.Log.e("NotificationService", "Failed to send conversation intent (${e.javaClass.simpleName})")
+             e.printStackTrace()
+             false
+         }
+diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/notifications/SimpleTrayFragment.kt b/app/src/main/java/com/github/gezimos/inkos/ui/notifications/SimpleTrayFragment.kt
+index d6f9b48..94f7ce3 100644
+--- a/app/src/main/java/com/github/gezimos/inkos/ui/notifications/SimpleTrayFragment.kt
++++ b/app/src/main/java/com/github/gezimos/inkos/ui/notifications/SimpleTrayFragment.kt
+@@ -122,7 +122,7 @@ class SimpleTrayFragment : Fragment() {
+                             intent.data = "package:${ctx.packageName}".toUri()
+                             writeSettingsPermissionLauncher.launch(intent)
+                         } catch (e: Exception) {
+-                            Log.w("SimpleTray", "Failed to launch write settings permission", e)
++                            Log.w("SimpleTray", "Failed to launch write settings permission (${e.javaClass.simpleName})")
+                         }
+                     }
+                 )
+@@ -132,7 +132,7 @@ class SimpleTrayFragment : Fragment() {
+                     intent.data = "package:${ctx.packageName}".toUri()
+                     writeSettingsPermissionLauncher.launch(intent)
+                 } catch (e: Exception) {
+-                    Log.w("SimpleTray", "Failed to launch write settings permission", e)
++                    Log.w("SimpleTray", "Failed to launch write settings permission (${e.javaClass.simpleName})")
+                 }
+             }
+         }
+@@ -364,8 +364,8 @@ class SimpleTrayFragment : Fragment() {
+         container: ViewGroup?,
+         savedInstanceState: Bundle?
+     ): View {
+-        val vm = try { androidx.lifecycle.ViewModelProvider(requireActivity())[com.github.gezimos.inkos.MainViewModel::class.java] } catch (e: Exception) { Log.e("SimpleTray", "Failed to get MainViewModel", e); null }
+-        val trayVm = try { androidx.lifecycle.ViewModelProvider(this)[SimpleTrayViewModel::class.java] } catch (e: Exception) { Log.e("SimpleTray", "Failed to get SimpleTrayViewModel", e); null }
++        val vm = try { androidx.lifecycle.ViewModelProvider(requireActivity())[com.github.gezimos.inkos.MainViewModel::class.java] } catch (e: Exception) { Log.e("SimpleTray", "Failed to get MainViewModel (${e.javaClass.simpleName})"); null }
++        val trayVm = try { androidx.lifecycle.ViewModelProvider(this)[SimpleTrayViewModel::class.java] } catch (e: Exception) { Log.e("SimpleTray", "Failed to get SimpleTrayViewModel (${e.javaClass.simpleName})"); null }
+         simpleTrayViewModel = trayVm
+         prefs = vm?.getPrefs() ?: Prefs(requireContext())
+         vibrator = requireContext().getSystemService(Vibrator::class.java)
+@@ -532,7 +532,7 @@ class SimpleTrayFragment : Fragment() {
+                                                 .removeConversationNotification(pkg, notif.conversationId)
+                                         }
+                                     } catch (e: Exception) {
+-                                        Log.w("SimpleTray", "Failed to dismiss notification for $pkg", e)
++                                        Log.w("SimpleTray", "Failed to dismiss notification from the tray (${e.javaClass.simpleName})")
+                                     }
+                                 }
+                                 context?.showShortToast(getString(R.string.toast_all_dismissed))
+@@ -556,7 +556,7 @@ class SimpleTrayFragment : Fragment() {
+                                         NotificationManager.getInstance(requireContext())
+                                             .removeConversationNotification(pkg, notif.conversationId)
+                                     } catch (e: Exception) {
+-                                        Log.w("SimpleTray", "Failed to dismiss notification for $pkg", e)
++                                        Log.w("SimpleTray", "Failed to dismiss notification from the tray (${e.javaClass.simpleName})")
+                                     }
+                                 }
+                                 context?.showShortToast(getString(R.string.toast_all_dismissed))

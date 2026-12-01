@@ -1,5 +1,5 @@
 From f50bc15f7e59f901515afee8d348d40ea1fa0b9e Mon Sep 17 00:00:00 2001
-From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
+From: inkOS Patcher <inkos-patcher@example.invalid>
 Date: Fri, 20 Nov 2026 20:44:34 +0000
 Subject: [PATCH] Backup: keep patcher settings in a vanilla-safe section
  (inkOS-Patcher)

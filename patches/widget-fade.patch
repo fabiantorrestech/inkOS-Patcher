@@ -1,5 +1,5 @@
 From 30d04c363e73ce45863f077dca64089bb0301c15 Mon Sep 17 00:00:00 2001
-From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
+From: inkOS Patcher <inkos-patcher@example.invalid>
 Date: Mon, 30 Nov 2026 15:16:03 +0000
 Subject: [PATCH] Home: Android widget fades when idle, tap or Touch Area
  lights it (inkOS-Patcher)
