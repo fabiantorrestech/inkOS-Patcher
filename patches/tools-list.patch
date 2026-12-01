@@ -1,4 +1,4 @@
-From 1f55fe46e72a4e43acaa04832dc5ccede8e5017d Mon Sep 17 00:00:00 2001
+From 3ca89d06707e50f4756568a1791294dfcc4b6f2b Mon Sep 17 00:00:00 2001
 From: inkOS Patcher <inkos-patcher@example.invalid>
 Date: Mon, 30 Nov 2026 19:10:10 +0000
 Subject: [PATCH] Tools: a short list of set-aside apps on a gesture or the
@@ -38,9 +38,13 @@ calendar, clock, ...) without a Home slot and without the app drawer.
   order turns its page to Custom by itself; moving a divider keeps A-Z
   pages sorted. Without dividers the pages fill by themselves; a page with
   more tools than fit the sheet is split; two dividers together make an
-  empty page, as on Home. New tools go to the end. The editor code is a
+  empty page, as on Home. The card holds a set number of tools a page
+  (as many of Home's rows as fit it); a longer page goes on over the
+  next, and Arrange shows a dashed "Card full · next page" line where
+  (not a divider: it follows the fit), with the number in its hint. New
+  tools go to the end. The editor code is a
   copy, so the two patches stay independent.
-- Set up in Settings > App Drawer: "Tools ✦" (opens the card), with
+- Set up in Settings > Home, at the end under Other Functions: "Tools ✦" (opens the card), with
   "Edit List ✦" (pick the apps: real launcher apps of any Android user;
   not shortcuts or inkOS's own screens) and "Arrange ✦" indented under
   it. Both sub-rows go through PatcherLock.guard, so while the drawer is
@@ -57,14 +61,15 @@ ui/tools/ToolsList.kt; upstream files get one-line hooks: Constants
 item), SettingsFragment (the row).
 
 Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01AeXNKivUGUg3askUMGJmzf
 ---
  .../github/gezimos/inkos/data/Constants.kt    |    8 +-
  .../gezimos/inkos/ui/SettingsFragment.kt      |    1 +
  .../gezimos/inkos/ui/compose/GestureHelper.kt |    1 +
  .../github/gezimos/inkos/ui/compose/HomeUI.kt |    1 +
- .../gezimos/inkos/ui/tools/ToolsList.kt       | 1022 +++++++++++++++++
- .../main/res/values/strings_tools_list.xml    |   28 +
- 6 files changed, 1059 insertions(+), 2 deletions(-)
+ .../gezimos/inkos/ui/tools/ToolsList.kt       | 1069 +++++++++++++++++
+ .../main/res/values/strings_tools_list.xml    |   29 +
+ 6 files changed, 1107 insertions(+), 2 deletions(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
  create mode 100644 app/src/main/res/values/strings_tools_list.xml
 
@@ -107,17 +112,17 @@ index d56c93a..71baf69 100644
              }
          }
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt b/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt
-index ef82574..ef51bb6 100644
+index ef82574..04bb844 100644
 --- a/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt
-@@ -1328,6 +1328,7 @@ class SettingsFragment : Fragment() {
- 
-         Column {
-             com.github.gezimos.inkos.ui.lock.AppDrawerToggleRows(dialogBuilder, titleFontSize) // inkOS-Patcher: app-drawer-toggle
+@@ -1309,6 +1309,7 @@ class SettingsFragment : Fragment() {
+             SettingsSwitch(text = stringResource(R.string.extend_home_apps_area), fontSize = titleFontSize,
+                 description = stringResource(R.string.desc_extend_area),
+                 defaultState = homeUiState.extendHomeAppsArea, onCheckedChange = { viewModel.setExtendHomeAppsArea(it) })
 +            com.github.gezimos.inkos.ui.tools.ToolsList.SettingsRow(dialogBuilder, titleFontSize) // inkOS-Patcher: tools-list
-             SettingsSelect(
-                 title = stringResource(R.string.app_drawer),
-                 option = if (drawerState.appList.isEmpty()) "None" else "${drawerState.appList.size} apps",
+         }
+     }
+ 
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/compose/GestureHelper.kt b/app/src/main/java/com/github/gezimos/inkos/ui/compose/GestureHelper.kt
 index 6e3f17a..6bc1abd 100644
 --- a/app/src/main/java/com/github/gezimos/inkos/ui/compose/GestureHelper.kt
@@ -144,10 +149,10 @@ index c82a0ba..0c15472 100644
              title = stringResource(R.string.inkos_settings),
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
 new file mode 100644
-index 0000000..fd764f7
+index 0000000..0b10ce4
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
-@@ -0,0 +1,1022 @@
+@@ -0,0 +1,1069 @@
 +package com.github.gezimos.inkos.ui.tools
 +
 +// inkOS-Patcher: tools-list patch.
@@ -169,7 +174,7 @@ index 0000000..fd764f7
 +// order) or Random (a new order every time the card opens). Without dividers the pages fill up
 +// by themselves; a page with more tools than fit is split; two dividers together make an empty
 +// page, as on Home.
-+// The list is set up in Settings > App Drawer, under "Tools ✦": "Edit List ✦" picks the apps
++// The list is set up in Settings > Home (Other Functions), under "Tools ✦": "Edit List ✦" picks the apps
 +// and "Arrange ✦" opens the editor. Both go through PatcherLock.guard, so while the drawer is
 +// locked they need the unlock (otherwise Tools would be a way around the lock).
 +// Stored in the main prefs as [KEY]: one line per item in display order, a tool as
@@ -230,6 +235,7 @@ index 0000000..fd764f7
 +import androidx.compose.runtime.toMutableStateList
 +import androidx.compose.ui.Alignment
 +import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.drawBehind
 +import androidx.compose.ui.graphics.Color
 +import androidx.compose.ui.graphics.graphicsLayer
 +import androidx.compose.ui.graphics.vector.ImageVector
@@ -488,7 +494,7 @@ index 0000000..fd764f7
 +        val appsFlow = remember { vm.getAppList(includeHiddenApps = true, flag = null) }
 +        val apps by appsFlow.collectAsState()
 +        val look = rememberHomeLook()
-+        val maxPerPage = (LIST_MAX_HEIGHT / look.rowHeight).toInt().coerceIn(3, 12)
++        val maxPerPage = perPage(look)
 +        val byEntry = remember(apps) { candidates(activity, apps).associateBy { entryOf(activity, it) } }
 +        // In your order and pages; an uninstalled tool simply does not show.
 +        val pages = remember(byEntry, maxPerPage) { pagesOf(stored, maxPerPage, seed, { it.label }) { byEntry[it] } }
@@ -657,6 +663,19 @@ index 0000000..fd764f7
 +        // in [rows], so each row's place on screen ([visual]) can be further down than its index.
 +        val emptyBefore = BooleanArray(rows.size) { i -> rows[i].item is PageBreak && (i == 0 || rows[i - 1].item is PageBreak) }
 +        val emptyAtEnd = rows.isEmpty() || rows.last().item is PageBreak
++        // The card holds [maxPerPage] tools a page; a longer page goes on over the next one. A
++        // dashed "card full" line after every [maxPerPage]-th tool of a page shows where. Like the
++        // "Empty page" lines, it takes a row on screen but is not in [rows].
++        val maxPerPage = perPage(rememberHomeLook())
++        val cutAfter = BooleanArray(rows.size)
++        run {
++            var inPage = 0
++            for (i in rows.indices) {
++                if (rows[i].item is PageBreak) { inPage = 0; continue }
++                inPage++
++                if (inPage % maxPerPage == 0 && rows.getOrNull(i + 1)?.item is Entry) cutAfter[i] = true
++            }
++        }
 +        val visual = IntArray(rows.size)
 +        val pageOfDivider = IntArray(rows.size)
 +        run {
@@ -665,10 +684,11 @@ index 0000000..fd764f7
 +            for (i in rows.indices) {
 +                if (emptyBefore[i]) extra++
 +                visual[i] = i + extra
++                if (cutAfter[i]) extra++
 +                if (rows[i].item is PageBreak) pageOfDivider[i] = ++pageNumber
 +            }
 +        }
-+        val lastVisual = (rows.size - 1) + emptyBefore.count { it } + if (emptyAtEnd) 1 else 0
++        val lastVisual = (rows.size - 1) + emptyBefore.count { it } + cutAfter.count { it } + if (emptyAtEnd) 1 else 0
 +        /**
 +         * The index a row dragged from [from] to screen row [target] should move to: that of the
 +         * row closest to [target]. Dropped on an "Empty page" line, two dividers are equally
@@ -705,7 +725,7 @@ index 0000000..fd764f7
 +                    HeaderAction(stringResource(R.string.btn_save)) { onSave(Stored(firstOrder, rows.map { it.item })) }
 +                }
 +                Text(
-+                    text = stringResource(R.string.tools_list_arrange_hint),
++                    text = stringResource(R.string.tools_list_arrange_hint, maxPerPage),
 +                    style = SettingsTheme.typography.body,
 +                    color = textColor.copy(alpha = 0.7f),
 +                    modifier = Modifier.padding(vertical = 8.dp)
@@ -744,6 +764,7 @@ index 0000000..fd764f7
 +                                    onDragStart = onDragStart, onDrag = onDrag, onDragEnd = onDragEnd,
 +                                    onUp = { moveTo(i, i - 1) }, onDown = { moveTo(i, i + 1) }
 +                                )
++                                if (cutAfter[i]) CutRow(rowHeight)
 +                            } else {
 +                                val order = (item as PageBreak).order
 +                                DividerRow(
@@ -856,6 +877,34 @@ index 0000000..fd764f7
 +            Text(
 +                text = stringResource(R.string.tools_list_empty_page),
 +                style = SettingsTheme.typography.item, color = Theme.colors.text.copy(alpha = 0.5f), maxLines = 1
++            )
++        }
++    }
++
++    /**
++     * Where the card cuts a long page: the tools after it show on the next page of the card. Not
++     * a divider you can move: it follows how many tools fit.
++     */
++    @Composable
++    private fun CutRow(height: Dp) {
++        val color = Theme.colors.text.copy(alpha = 0.5f)
++        Row(
++            modifier = Modifier.fillMaxWidth().height(height).padding(start = 44.dp, end = 8.dp),
++            verticalAlignment = Alignment.CenterVertically
++        ) {
++            Text(text = stringResource(R.string.tools_list_cut), style = SettingsTheme.typography.body, color = color, maxLines = 1)
++            Spacer(Modifier.size(8.dp))
++            Box(
++                Modifier.weight(1f).height(1.dp).drawBehind {
++                    val dash = 6.dp.toPx()
++                    val gap = 4.dp.toPx()
++                    var x = 0f
++                    while (x < size.width) {
++                        drawLine(color, androidx.compose.ui.geometry.Offset(x, size.height / 2),
++                            androidx.compose.ui.geometry.Offset((x + dash).coerceAtMost(size.width), size.height / 2), 1.dp.toPx())
++                        x += dash + gap
++                    }
++                }
 +            )
 +        }
 +    }
@@ -987,6 +1036,9 @@ index 0000000..fd764f7
 +
 +    // ---------------------------------------------------------------- pieces
 +
++    /** How many tools one page of the card holds: as many rows of Home's size as fit its height. */
++    private fun perPage(look: HomeLook): Int = (LIST_MAX_HEIGHT / look.rowHeight).toInt().coerceIn(3, 12)
++
 +    /** How Home draws its app names, so the tools look the same. */
 +    private class HomeLook(
 +        val fontFamily: FontFamily, val fontSize: TextUnit, val rowHeight: Dp,
@@ -1110,7 +1162,7 @@ index 0000000..fd764f7
 +    }
 +
 +    /**
-+     * Settings > App Drawer: "Tools ✦" (opens the card) with "Edit List ✦" and "Arrange ✦"
++     * Settings > Home, under Other Functions: "Tools ✦" (opens the card) with "Edit List ✦" and "Arrange ✦"
 +     * indented under it. Both sub-rows go through PatcherLock.guard, so while the drawer is locked
 +     * the tools cannot be changed without the unlock.
 +     */
@@ -1172,10 +1224,10 @@ index 0000000..fd764f7
 +}
 diff --git a/app/src/main/res/values/strings_tools_list.xml b/app/src/main/res/values/strings_tools_list.xml
 new file mode 100644
-index 0000000..1b61d6f
+index 0000000..4abc768
 --- /dev/null
 +++ b/app/src/main/res/values/strings_tools_list.xml
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,29 @@
 +<?xml version="1.0" encoding="utf-8"?>
 +<!-- inkOS-Patcher: tools-list patch. Kept out of strings.xml so upstream edits never conflict.
 +     The trailing star marks buttons added by inkOS-Patcher; the action name in gesture pickers
@@ -1184,11 +1236,12 @@ index 0000000..1b61d6f
 +    <string name="tools_action">Tools</string>
 +    <string name="tools_list_title">Tools</string>
 +    <string name="tools_list_quick_menu">Tools ✦</string>
-+    <string name="tools_list_empty">No tools yet. Add them in Settings, App Drawer, under Tools.</string>
++    <string name="tools_list_empty">No tools yet. Add them in Settings, Home, under Tools.</string>
 +    <string name="tools_list_edit_title">Tools: pick apps</string>
 +    <string name="tools_list_arrange_title">Arrange tools</string>
-+    <string name="tools_list_arrange_hint">Drag a divider to move tools between pages, or tap its arrows. Drag a tool by its handle to reorder it: its page then turns Custom. Tap a page\'s order to change it: A–Z, Custom, or Random (new each time Tools opens).</string>
++    <string name="tools_list_arrange_hint">The Tools card fits %1$d tools a page: a dashed “card full” line shows where a longer page goes on to the next. Drag a divider to move tools between pages, or tap its arrows. Drag a tool by its handle to reorder it: its page then turns Custom. Tap a page\'s order to change it: A–Z, Custom, or Random (new each time Tools opens).</string>
 +    <string name="tools_list_page">Page %1$d</string>
++    <string name="tools_list_cut">Card full · next page</string>
 +    <string name="tools_list_empty_page">Empty page</string>
 +    <string name="tools_list_add_page">+ Add page</string>
 +    <string name="tools_list_even">Even split</string>
@@ -1196,7 +1249,7 @@ index 0000000..1b61d6f
 +    <string name="tools_list_order_custom">Custom</string>
 +    <string name="tools_list_order_random">Random</string>
 +    <string name="tools_list_loading">Loading apps…</string>
-+    <!-- Settings > App Drawer. The sub-rows sit indented under "Tools", so they drop its name. -->
++    <!-- Settings > Home (Other Functions). The sub-rows sit indented under "Tools", so they drop its name. -->
 +    <string name="tools_list_settings_title">Tools ✦</string>
 +    <string name="desc_tools_list">Apps kept within reach, also while the App Drawer is off. Opens with the Tools gesture action or the quick menu (pinch)</string>
 +    <string name="tools_list_edit_row">Edit List ✦</string>

@@ -24,6 +24,8 @@ Builds [inkOS](https://github.com/gezimos/inkOS) releases with ten extra patches
 
   Dividers can't pass each other or leave the list. **Save** applies the layout to Home and to the dashed lines in Edit Favorites. Changing "Number of home apps" or "Number of pages" afterwards goes back to the stock even split.
 
+  Also fixes dragging in Edit Favorites: a long drag (onto a page line, say) no longer makes the screen jump to another page when you let go, and the app lands where you drop it.
+
 - **App drawer toggle: turn the app drawer off.** A new switch, Settings → App Drawer → **Enable App Drawer ✦** (default On). When Off, everything that opens the drawer to browse apps does nothing: the "App Drawer" action on any gesture or shortcut, the Menu key and Backspace on Home, the "App Drawer" home shortcut, and the open-drawer intent. The **Search** action and typing on Home still open search (what it lists follows Show Apps below). Settings and the home-app, favorites and hidden-app pickers still work.
 
   Turning it Off asks first. **Lock App Drawer Setting ✦**, under the switch, makes turning it back On harder. Tick one or more unlocks (none ticked = no lock, the default). With several ticked, any one of them unlocks (you pick which), so the lock is only as strong as the easiest one; the picker warns about this.
@@ -102,22 +104,23 @@ Builds [inkOS](https://github.com/gezimos/inkOS) releases with ten extra patches
   | Open it | Assign the new **Tools** action to any gesture (Settings → Gestures: swipes, double tap, clock or date tap, the bottom shortcuts), or pinch Home and pick **Tools ✦** at the top of the quick menu. |
   | Use it | A card at the bottom of Home with plain labels in your Home font, size and alignment (no icons), each page in its own order. Tap a tool to launch it. No search, no way to your other apps, and nothing to edit there. It appears and closes in one frame, with no slide animation (e-ink friendly): tap outside it, press Back, or pick a tool. |
   | Pages | Pages instead of scrolling: swipe up or down to jump a whole page at once with no animation (e-ink friendly). Small dim dots at the side show the page, like Home's; tap them for the next page. |
-  | Pick the apps | Settings → App Drawer → **Tools ✦** → **Edit List ✦** (indented under it). Hidden apps can be tools too. New tools go to the end. |
-  | Order and pages | Settings → App Drawer → **Tools ✦** → **Arrange ✦** opens the same editor as Home's Arrange pages: drag a page divider (or tap its ▲ ▼) to move tools between pages, ✕ removes a page, **+ Add page** adds one, **Even split** shares the tools out evenly. Tools move too: drag one by its handle, or tap its ▲ ▼. **Save** applies it. With no dividers, pages fill up by themselves; a page with more tools than fit is split; two dividers together make an empty page, as on Home. |
+  | Pick the apps | Settings → Home → (under Other Functions) **Tools ✦** → **Edit List ✦** (indented under it). Hidden apps can be tools too. New tools go to the end. |
+  | Order and pages | Settings → Home → **Tools ✦** → **Arrange ✦** opens the same editor as Home's Arrange pages: drag a page divider (or tap its ▲ ▼) to move tools between pages, ✕ removes a page, **+ Add page** adds one, **Even split** shares the tools out evenly. Tools move too: drag one by its handle, or tap its ▲ ▼. **Save** applies it. With no dividers, pages fill up by themselves; the card fits a set number of tools a page (as many of your Home rows as fit it; the hint says how many), and Arrange shows a dashed **Card full · next page** line where a longer page goes on to the next; two dividers together make an empty page, as on Home. |
   | Order of a page | In Arrange, each page shows its order on its divider (on the **Page 1** line for the first page). Tap it to change: **A–Z** (the default), **Custom**, or **Random** (a new order every time Tools opens). Moving a tool out of alphabetical order turns its page to Custom by itself. Only the tools between a page's dividers are ordered; they never leave their page. |
   | With the drawer off | Tools still opens. While the drawer is off and locked, Edit List and Arrange need your unlock, so Tools can't be used to get around the lock. |
 
   The list is saved in backups and per launcher profile.
 
-- **Folders: several apps in one home slot.** Hold an empty home slot and pick **New Folder ✦** (next to the dividers), name it, tick its apps. A folder sits in a normal slot, so it drags in edit mode and counts toward page sizes like any app:
+- **Folders: several apps in one home slot.** Hold an empty home slot and pick **New Folder ✦** (the first item of the picker, with a line under the folder items), name it, tick its apps. A folder sits in a normal slot, so it drags in edit mode and counts toward page sizes like any app:
 
   | Part | How it works |
   | --- | --- |
-  | Open it | **Tap** it: it stays open. Or **hold** it, keep your finger down, slide onto an app and lift to launch it; lift anywhere else to close. Lifting on the folder's own name leaves it open, like a tap. **Folder Hold ✦**: Normal (your phone's long-press time) or Fast (0.25 s). |
+  | Open it | **Tap** it: it stays open. Or **hold** it, keep your finger down, slide onto an app and lift to launch it; lift anywhere else to close. Lifting on the folder's own name without leaving it keeps it open, like a tap; slide away and back onto the name to close it. **Folder Hold ✦**: Normal (0.3 s) or Fast (0.15 s). |
   | How it looks | A layer over Home. Home never moves: it fades behind the folder, the folder name stays sharp in its own place, and its apps take the rows right under it (or right above it, near the bottom of the screen), drawn exactly like your home apps (font, size, caps, text islands, icons, badges), on a plain strip of your background colour so the faded apps never show through. **Folder Indent ✦**: 1 level (default) or Off. A long folder has pages: swipe, tap the dots, or rest on the dots while dragging. |
   | Background | **Folder Background ✦**: Auto (toward your theme background, cleanest on e-ink; default), Lighten, Darken or None. **Amount ✦**: 10–90% or Custom 0–100 (default 80%). **Blur ✦**: Off (default), Light, Medium, Strong (Android 12+; smooth on normal screens, grainy and slow on e-ink). |
   | Close | Tap outside, Back, tap the folder name, launch an app, or leave Home. **Folder Fade ✦**: Instant (default, one redraw on e-ink) or Smooth (0.2 s). |
   | Edit it | Hold the folder name in an open folder (or tap the folder in edit mode): Rename, Edit Apps, Arrange (A–Z, or your own order: drag an app by its handle or tap its ▲ ▼), Change Slot, Delete Folder (the apps stay installed). While the drawer is off and locked this menu needs your unlock, so a folder can't be used to get around the lock. |
+  | In Edit Favorites | A folder shows its marker. Tap a ticked folder for Arrange Apps, Edit Apps, Rename or Remove from Home. |
   | On Home | **Folder Marker ✦**: "Name ›" (default), "Name/", "Name (count)" or none. Stock inkOS shows a folder as a plain label that does nothing. |
 
   The settings sit in Settings → Home, under **Apps on Home Screen**. Folders are saved in backups and per launcher profile.
@@ -174,7 +177,7 @@ A patch is a list of edits, like "in this file, replace this line with that one.
 - **New file `ui/PageLayoutEditor.kt`.** The Arrange Pages screen and its button.
 - **New file `res/values/strings_page_layout.xml`.** Its strings.
 - **`HomeFragment.kt`, `HomeUI.kt`.** `chunked(appsPerPage)` becomes `HomePageLayout.rememberPages(...)` (one line each), plus the D-pad "previous page" index.
-- **`AppsUI.kt`, `AppsFragment.kt`.** Edit Favorites' dashed lines follow the layout; Arrange Pages sees your unsaved picks.
+- **`AppsUI.kt`, `AppsFragment.kt`.** Edit Favorites' dashed lines follow the layout; Arrange Pages sees your unsaved picks. Also fixes two stock Edit Favorites drag bugs: lifting after a long drag no longer turns the page (the screen jump), and the drop row uses the real row spacing.
 - **`Prefs.kt`, `EditModeHelper.kt`.** One stored setting (`HOME_PAGE_SIZES`) and the Arrange pages button in the home apps / pages sheet.
 
 ### What the app-drawer-toggle patch changes

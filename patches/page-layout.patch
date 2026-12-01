@@ -1,4 +1,4 @@
-From 68625aebe3e9a3f32894c0abaac3bafcfccb986b Mon Sep 17 00:00:00 2001
+From 0f95fd4e7d0b76a0c19629ba916bb46b4655dc4b Mon Sep 17 00:00:00 2001
 From: inkOS Patcher <inkos-patcher@example.invalid>
 Date: Fri, 20 Nov 2026 20:36:08 +0000
 Subject: [PATCH] Home: custom page sizes with draggable dividers
@@ -16,23 +16,34 @@ divider per page break:
 
 Home and the Edit Favorites dashed lines follow the saved sizes while
 they still match "Number of home apps" and "Number of pages"; changing
-either falls back to the stock even split. Logic lives in
+either falls back to the stock even split.
+
+Also fixes dragging in Edit Favorites, which could make the screen jump:
+lifting the finger after a long drag (onto a page line, say) reached the
+drawer's page swipe as a fling once the drag had ended and turned the
+page; now the whole touch is ignored for page moves. The drop row now
+uses the measured distance between rows (the list spreads them over the
+page) instead of a fixed row height, so a long drag lands where it was
+dropped.
+
+Logic lives in
 ui/HomePageLayout.kt and ui/PageLayoutEditor.kt; upstream files get
 small hooks only.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01AeXNKn1J4RMNctKNJG3DJC
+Claude-Session: https://claude.ai/code/session_01AeXNKivUGUg3askUMGJmzf
 ---
  .../com/github/gezimos/inkos/data/Prefs.kt    |   5 +
  .../gezimos/inkos/helper/EditModeHelper.kt    |   6 +
- .../github/gezimos/inkos/ui/AppsFragment.kt   |   1 +
+ .../github/gezimos/inkos/ui/AppsFragment.kt   |   7 +-
  .../github/gezimos/inkos/ui/HomeFragment.kt   |   6 +-
- .../github/gezimos/inkos/ui/HomePageLayout.kt | 135 ++++++
+ .../github/gezimos/inkos/ui/HomePageLayout.kt | 163 +++++++
  .../gezimos/inkos/ui/PageLayoutEditor.kt      | 410 ++++++++++++++++++
- .../github/gezimos/inkos/ui/compose/AppsUI.kt |  20 +-
+ .../github/gezimos/inkos/ui/compose/AppsUI.kt |  25 +-
  .../github/gezimos/inkos/ui/compose/HomeUI.kt |   4 +-
  .../main/res/values/strings_page_layout.xml   |  15 +
- 9 files changed, 580 insertions(+), 22 deletions(-)
+ 9 files changed, 614 insertions(+), 27 deletions(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/HomePageLayout.kt
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/PageLayoutEditor.kt
  create mode 100644 app/src/main/res/values/strings_page_layout.xml
@@ -71,7 +82,7 @@ index 209a84e..a6cad39 100644
          }
      }
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/AppsFragment.kt b/app/src/main/java/com/github/gezimos/inkos/ui/AppsFragment.kt
-index 018da3d..9e99242 100644
+index 018da3d..9071bf3 100644
 --- a/app/src/main/java/com/github/gezimos/inkos/ui/AppsFragment.kt
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/AppsFragment.kt
 @@ -199,6 +199,7 @@ class AppsFragment : Fragment() {
@@ -82,6 +93,28 @@ index 018da3d..9e99242 100644
                      }
                  }
  
+@@ -1024,10 +1025,10 @@ class AppsFragment : Fragment() {
+                                     shortSwipeRatio = prefs.shortSwipeThresholdRatio,
+                                     longSwipeRatio = prefs.longSwipeThresholdRatio,
+                                     scrollPageMoveMultiplier = if (state.azFilterLetter != null) 1.5f else 3.0f,
+-                                    onAnyTouch = { profileSwitchedThisGesture = false },
++                                    onAnyTouch = { profileSwitchedThisGesture = false; HomePageLayout.favoriteDragGesture = false }, // inkOS-Patcher: page-layout
+                                     onVerticalPageMove = { delta ->
+                                         try {
+-                                            if (state.draggingIndex != null) return@gestureHelper
++                                            if (state.draggingIndex != null || HomePageLayout.favoriteDragGesture) return@gestureHelper // inkOS-Patcher: page-layout
+                                             if (delta > 0) {
+                                                 val newPage = (state.currentPage + delta).coerceAtMost(totalPages - 1)
+                                                 if (newPage != state.currentPage) {
+@@ -1056,7 +1057,7 @@ class AppsFragment : Fragment() {
+                                     },
+                                     onLongSwipeDown = {
+                                         try {
+-                                            if (state.draggingIndex != null) return@gestureHelper
++                                            if (state.draggingIndex != null || HomePageLayout.favoriteDragGesture) return@gestureHelper // inkOS-Patcher: page-layout
+                                             if (state.currentPage == 0 && flag != Constants.AppDrawerFlag.EditFavorites && flag != Constants.AppDrawerFlag.EditHiddenApps) {
+                                                 vibratePage()
+                                                 findNavController().popBackStack()
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/HomeFragment.kt b/app/src/main/java/com/github/gezimos/inkos/ui/HomeFragment.kt
 index e5514ec..aa28ede 100644
 --- a/app/src/main/java/com/github/gezimos/inkos/ui/HomeFragment.kt
@@ -108,10 +141,10 @@ index e5514ec..aa28ede 100644
                                          val app = appsOnPage.getOrNull(index)
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/HomePageLayout.kt b/app/src/main/java/com/github/gezimos/inkos/ui/HomePageLayout.kt
 new file mode 100644
-index 0000000..5aa8c47
+index 0000000..e1b010a
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/HomePageLayout.kt
-@@ -0,0 +1,135 @@
+@@ -0,0 +1,163 @@
 +package com.github.gezimos.inkos.ui
 +
 +import android.content.Context
@@ -124,6 +157,8 @@ index 0000000..5aa8c47
 +import androidx.compose.ui.draw.drawBehind
 +import androidx.compose.ui.geometry.Offset
 +import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.layout.onGloballyPositioned
++import androidx.compose.ui.layout.positionInRoot
 +import androidx.compose.ui.platform.LocalContext
 +import androidx.compose.ui.unit.dp
 +import com.github.gezimos.inkos.data.AppListItem
@@ -149,6 +184,32 @@ index 0000000..5aa8c47
 +
 +    /** The favorites being edited but not saved yet, in order (set by Edit Favorites). */
 +    var draftApps: (() -> List<AppListItem>)? = null
++
++    // ---------------------------------------------------------------- Edit Favorites dragging
++    // Two stock bugs made a drag in Edit Favorites jump. (1) Lifting the finger at the end of a
++    // drag reached the drawer's page swipe as a fling after the drag had already ended, so a long
++    // drag (onto a page line, say) turned the page. [favoriteDragGesture] stays set until the next
++    // touch starts, and the drawer's page moves ignore the whole touch. (2) The drop row was the
++    // drag distance over a fixed row height, but the list spreads its rows over the page, so a
++    // long drag landed rows away. [rowPitch] is the real distance between rows, measured.
++
++    /** True from the start of a favorite drag until the next touch begins. */
++    var favoriteDragGesture = false
++
++    private val rowTops = HashMap<Int, Float>()
++
++    /** Records where row [index] of the page is, for [rowPitch]. */
++    fun measureRow(index: Int): Modifier =
++        Modifier.onGloballyPositioned { rowTops[index] = it.positionInRoot().y }
++
++    /** The distance between two rows of the list as drawn, or [fallback] before two are measured. */
++    fun rowPitch(fallback: Float): Float {
++        if (rowTops.size < 2) return fallback
++        val first = rowTops.keys.min()
++        val last = rowTops.keys.max()
++        val pitch = (rowTops.getValue(last) - rowTops.getValue(first)) / (last - first)
++        return if (pitch > 1f) pitch else fallback
++    }
 +
 +    fun bump() { version++ }
 +
@@ -664,10 +725,10 @@ index 0000000..a841aed
 +    }
 +}
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/compose/AppsUI.kt b/app/src/main/java/com/github/gezimos/inkos/ui/compose/AppsUI.kt
-index b918a3e..fc8d43b 100644
+index b918a3e..9df976d 100644
 --- a/app/src/main/java/com/github/gezimos/inkos/ui/compose/AppsUI.kt
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/compose/AppsUI.kt
-@@ -408,21 +408,11 @@ fun AppsDrawerLayout(
+@@ -408,21 +408,12 @@ fun AppsDrawerLayout(
                                  val dimWhenMaxAndUnselected = state.isEditFavoritesMode && selectedFavoritesCount >= maxFavorites && !isChecked
                                  val isDragging = state.isEditFavoritesMode && state.draggingIndex != null && state.selectedFavorites.getOrNull(state.draggingIndex!!)?.let { it.activityPackage == app.activityPackage && it.activityClass == app.activityClass } == true
                                  val favIndex = if (isChecked) state.selectedFavorites.indexOfFirst { it.activityPackage == app.activityPackage && it.activityClass == app.activityClass } else -1
@@ -691,9 +752,25 @@ index b918a3e..fc8d43b 100644
 +                                    com.github.gezimos.inkos.ui.HomePageLayout.rememberBreaksAfter(favIndex, maxFavorites, homePagesNum)
 +                                } else 0
 +                                val sepMod = com.github.gezimos.inkos.ui.HomePageLayout.pageBreakModifier(pageBreaks, Theme.colors.text.copy(alpha = 0.3f))
++                                    .then(com.github.gezimos.inkos.ui.HomePageLayout.measureRow(index))
  
                                  AppItem(
                                      app = app,
+@@ -451,12 +442,12 @@ fun AppsDrawerLayout(
+                                     isDragging = isDragging,
+                                     dragOffsetY = state.dragOffsetY,
+                                     onDragStart = if (state.isEditFavoritesMode && isChecked) {
+-                                        { state.draggingIndex = state.selectedFavorites.indexOfFirst { it.activityPackage == app.activityPackage && it.activityClass == app.activityClass } }
++                                        { com.github.gezimos.inkos.ui.HomePageLayout.favoriteDragGesture = true; state.draggingIndex = state.selectedFavorites.indexOfFirst { it.activityPackage == app.activityPackage && it.activityClass == app.activityClass } } // inkOS-Patcher: page-layout
+                                     } else null,
+                                     onDragEnd = if (state.isEditFavoritesMode && isChecked) {
+                                         {
+                                             state.draggingIndex?.let { fromIndex ->
+-                                                val deltaIndex = (state.dragOffsetY / rowHeightPx).roundToInt()
++                                                val deltaIndex = (state.dragOffsetY / com.github.gezimos.inkos.ui.HomePageLayout.rowPitch(rowHeightPx)).roundToInt() // inkOS-Patcher: page-layout
+                                                 val targetIndex = (fromIndex + deltaIndex).coerceIn(0, state.selectedFavorites.size - 1)
+                                                 if (targetIndex != fromIndex && fromIndex in state.selectedFavorites.indices) {
+                                                     val item = state.selectedFavorites.removeAt(fromIndex)
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/compose/HomeUI.kt b/app/src/main/java/com/github/gezimos/inkos/ui/compose/HomeUI.kt
 index c82a0ba..428975c 100644
 --- a/app/src/main/java/com/github/gezimos/inkos/ui/compose/HomeUI.kt
@@ -731,5 +808,5 @@ index 0000000..dbbc9a8
 +    <string name="page_layout_count">%1$d of %2$d pages</string>
 +</resources>
 -- 
-2.54.0.windows.1
+2.43.0
 

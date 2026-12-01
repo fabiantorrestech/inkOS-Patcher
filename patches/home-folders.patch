@@ -1,4 +1,4 @@
-From 3a4cb1229dba1062240d1dde27a6bb2c1e956494 Mon Sep 17 00:00:00 2001
+From d98aa5c9ababa483d5f608db31f85bccb35d108c Mon Sep 17 00:00:00 2001
 From: inkOS Patcher <inkos-patcher@example.invalid>
 Date: Tue, 1 Dec 2026 19:49:07 +0000
 Subject: [PATCH] Home: folders in home slots, tap or hold-and-drag
@@ -9,17 +9,18 @@ Content-Transfer-Encoding: 8bit
 
 Adds folders to Home: a home slot can hold a named list of apps.
 
-- Make one by holding an empty home slot and picking "New Folder ✦"
-  (next to the dividers); name it, then tick its apps. A folder that is
-  no longer on Home is offered there again under its name.
+- Make one by holding an empty home slot and picking "New Folder ✦" (the
+  first item of the picker, with folders no longer on Home under it and a
+  line before the apps); name it, then tick its apps.
 - A folder slot is a separator-type item (package
   com.inkos.separator.folder, the folder id as its activity), so edit-mode
   dragging, page sizes, Edit Favorites, profiles and backups keep working,
   and stock inkOS shows it as a plain label that does nothing.
 - Tap opens it. Hold it, keep the finger down, slide onto an app and lift
   to launch it; lift anywhere else to close. Lifting on the folder's own
-  name leaves it open, like a tap. "Folder Hold ✦": Normal (the phone's
-  long-press time) or Fast (0.25 s).
+  name without leaving it leaves it open, like a tap; sliding away and
+  back onto the name closes it. "Folder Hold ✦": Normal (0.3 s) or Fast
+  (0.15 s), both quicker than the phone's long press.
 - Open, it is a layer over Home. Home never moves: it fades behind
   ("Folder Background ✦": Auto toward the theme background, Lighten,
   Darken or None; Amount 10-90% or Custom 0-100, default 80%; Blur Off /
@@ -39,6 +40,9 @@ Adds folders to Home: a home slot can hold a named list of apps.
   Change Slot /
   Delete. The menu goes through PatcherLock.guard, so while the drawer is
   locked a folder cannot bring apps back without the unlock.
+- Edit Favorites shows a folder with its marker; tapping a ticked folder
+  opens Arrange Apps / Edit Apps / Rename / Remove from Home (the first
+  three behind the lock).
 - "Folder Marker ✦" on Home: "Name ›" (default), "Name/", "Name (count)"
   or none.
 - Stored as HOME_FOLDERS in the main prefs (profiles and backups carry
@@ -49,7 +53,8 @@ Sits on the app-drawer-toggle patch (for the lock). Logic lives in
 ui/folders/; upstream files get small hooks: HomeUI (row renderer, slot
 and pager bounds, label marker), HomeFragment (tap and hold on a folder
 slot), MainActivity (the rest of a hold-and-drag touch), AppsFragment
-(picker items), MainViewModel (a picked "New Folder"), SettingsFragment
+(picker items, Edit Favorites label), AppsUI (Edit Favorites tap on a
+folder, the picker's divider), MainViewModel (a picked "New Folder"), SettingsFragment
 (the rows, under "Apps on Home Screen").
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
@@ -57,14 +62,15 @@ Claude-Session: https://claude.ai/code/session_01AeXNKivUGUg3askUMGJmzf
 ---
  .../com/github/gezimos/inkos/MainActivity.kt  |    1 +
  .../com/github/gezimos/inkos/MainViewModel.kt |    2 +-
- .../github/gezimos/inkos/ui/AppsFragment.kt   |    3 +-
+ .../github/gezimos/inkos/ui/AppsFragment.kt   |    5 +-
  .../github/gezimos/inkos/ui/HomeFragment.kt   |    2 +
  .../gezimos/inkos/ui/SettingsFragment.kt      |    1 +
+ .../github/gezimos/inkos/ui/compose/AppsUI.kt |    3 +-
  .../github/gezimos/inkos/ui/compose/HomeUI.kt |   14 +-
  .../inkos/ui/folders/HomeFolderRows.kt        |  177 +++
- .../gezimos/inkos/ui/folders/HomeFolders.kt   | 1141 +++++++++++++++++
- .../main/res/values/strings_home_folders.xml  |   66 +
- 9 files changed, 1403 insertions(+), 4 deletions(-)
+ .../gezimos/inkos/ui/folders/HomeFolders.kt   | 1223 +++++++++++++++++
+ .../main/res/values/strings_home_folders.xml  |   67 +
+ 10 files changed, 1489 insertions(+), 6 deletions(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/folders/HomeFolderRows.kt
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/folders/HomeFolders.kt
  create mode 100644 app/src/main/res/values/strings_home_folders.xml
@@ -95,16 +101,25 @@ index d8478b0..d849cff 100644
              }
              AppDrawerFlag.SetSwipeLeft -> {
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/AppsFragment.kt b/app/src/main/java/com/github/gezimos/inkos/ui/AppsFragment.kt
-index 018da3d..649e113 100644
+index 018da3d..9b6ddc8 100644
 --- a/app/src/main/java/com/github/gezimos/inkos/ui/AppsFragment.kt
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/AppsFragment.kt
+@@ -196,7 +196,7 @@ class AppsFragment : Fragment() {
+                         for (i in 0 until homeAppsCount) {
+                             val homeApp = prefs.getHomeAppModel(i)
+                             if (homeApp.activityPackage.isNotEmpty()) {
+-                                state.selectedFavorites.add(homeApp)
++                                state.selectedFavorites.add(com.github.gezimos.inkos.ui.folders.HomeFolders.forFavorites(requireContext(), homeApp)) // inkOS-Patcher: home-folders
+                             }
+                         }
+                     }
 @@ -553,7 +553,8 @@ class AppsFragment : Fragment() {
                                  AppListItem(activityLabel = "\u00B7 \u00B7 \u00B7", activityPackage = Constants.SEPARATOR_DOTS, activityClass = "", user = u, customLabel = context.getString(R.string.separator_dots))
                              )
                              val selectedPkgs = state.selectedFavorites.map { it.activityPackage }.toSet()
 -                            filteredApps + separators.filter { it.activityPackage !in selectedPkgs }
-+                            filteredApps + separators.filter { it.activityPackage !in selectedPkgs } +
-+                                com.github.gezimos.inkos.ui.folders.HomeFolders.pickerItems(context, flag, state.selectedFavorites) // inkOS-Patcher: home-folders
++                            com.github.gezimos.inkos.ui.folders.HomeFolders.withPickerItems(context, flag, state.selectedFavorites, // inkOS-Patcher: home-folders
++                                filteredApps + separators.filter { it.activityPackage !in selectedPkgs })
                          } else filteredApps
                      }
                  }
@@ -140,6 +155,27 @@ index ef82574..c6d9f24 100644
              SettingsSelect(
                  title = stringResource(R.string.pages_on_home_screen), option = homeUiState.homePagesNum.toString(), fontSize = titleFontSize,
                  description = stringResource(R.string.desc_home_pages_num),
+diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/compose/AppsUI.kt b/app/src/main/java/com/github/gezimos/inkos/ui/compose/AppsUI.kt
+index b918a3e..98afa9e 100644
+--- a/app/src/main/java/com/github/gezimos/inkos/ui/compose/AppsUI.kt
++++ b/app/src/main/java/com/github/gezimos/inkos/ui/compose/AppsUI.kt
+@@ -436,6 +436,7 @@ fun AppsDrawerLayout(
+                                     isNewlyInstalled = isNewlyInstalled,
+                                     onClick = {
+                                         if (isSelectionMode) {
++                                            if (!com.github.gezimos.inkos.ui.folders.HomeFolders.favoritesTap(app, state.isEditFavoritesMode && isChecked) { onFavoriteToggle?.invoke(app) }) // inkOS-Patcher: home-folders
+                                             onFavoriteToggle?.invoke(app)
+                                         } else {
+                                             onAppClick(app)
+@@ -486,7 +487,7 @@ fun AppsDrawerLayout(
+                                         }
+                                     } } else null,
+                                     isLastItem = index == paddedDisplayApps.lastIndex,
+-                                    modifier = sepMod
++                                    modifier = sepMod.then(com.github.gezimos.inkos.ui.folders.HomeFolders.pickerDivider(app, Theme.colors.text.copy(alpha = 0.3f))) // inkOS-Patcher: home-folders
+                                 )
+                             } else {
+                                 AppPlaceholderItem(uiState = uiState, appFontFamily = appFontFamily, isLastItem = index == paddedDisplayApps.lastIndex)
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/compose/HomeUI.kt b/app/src/main/java/com/github/gezimos/inkos/ui/compose/HomeUI.kt
 index c82a0ba..86f0a51 100644
 --- a/app/src/main/java/com/github/gezimos/inkos/ui/compose/HomeUI.kt
@@ -366,10 +402,10 @@ index 0000000..f927750
 +}
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/folders/HomeFolders.kt b/app/src/main/java/com/github/gezimos/inkos/ui/folders/HomeFolders.kt
 new file mode 100644
-index 0000000..f2ab4b7
+index 0000000..c78a8a9
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/folders/HomeFolders.kt
-@@ -0,0 +1,1141 @@
+@@ -0,0 +1,1223 @@
 +package com.github.gezimos.inkos.ui.folders
 +
 +// inkOS-Patcher: home-folders patch.
@@ -462,6 +498,7 @@ index 0000000..f2ab4b7
 +import androidx.compose.ui.Alignment
 +import androidx.compose.ui.Modifier
 +import androidx.compose.ui.geometry.Rect
++import androidx.compose.ui.draw.drawBehind
 +import androidx.compose.ui.graphics.Color
 +import androidx.compose.ui.graphics.graphicsLayer
 +import androidx.compose.ui.input.pointer.pointerInput
@@ -534,8 +571,12 @@ index 0000000..f2ab4b7
 +
 +    const val HOLD_NORMAL = 0
 +    const val HOLD_FAST = 1
-+    /** Fast hold, in ms. Normal is the phone's own long-press time. */
-+    const val FAST_HOLD_MS = 250L
++    /** How long a folder is held before it opens for hold-and-drag: Normal and Fast. */
++    const val NORMAL_HOLD_MS = 300L
++    const val FAST_HOLD_MS = 150L
++
++    private fun holdMs(context: Context): Long =
++        if (int(context, KEY_HOLD, HOLD_NORMAL) == HOLD_FAST) FAST_HOLD_MS else NORMAL_HOLD_MS
 +
 +    const val BACKDROP_AUTO = 0   // toward the theme background
 +    const val BACKDROP_LIGHTEN = 1
@@ -661,6 +702,27 @@ index 0000000..f2ab4b7
 +        new + existing
 +    } catch (_: Exception) { emptyList() }
 +
++    /** The last folder item at the top of the single-slot picker: a line is drawn under it. */
++    private var lastTopItem: AppListItem? = null
++
++    /**
++     * The home-slot picker's list ([apps] as stock builds it): in the single-slot picker the folder
++     * items go first, with a divider under them; in Edit Favorites, unplaced folders go last.
++     */
++    fun withPickerItems(context: Context, flag: Constants.AppDrawerFlag, selected: Collection<AppListItem>, apps: List<AppListItem>): List<AppListItem> {
++        val items = pickerItems(context, flag, selected)
++        if (flag != Constants.AppDrawerFlag.SetHomeApp) { lastTopItem = null; return apps + items }
++        lastTopItem = items.lastOrNull()
++        return items + apps
++    }
++
++    /** The divider under the folder items at the top of the single-slot picker. */
++    fun pickerDivider(app: AppListItem, color: Color): Modifier =
++        if (app != lastTopItem) Modifier else Modifier.drawBehind {
++            val y = size.height - 1.dp.toPx() / 2
++            drawLine(color, androidx.compose.ui.geometry.Offset(0f, y), androidx.compose.ui.geometry.Offset(size.width, y), 1.dp.toPx())
++        }
++
 +    /** Set up when Home shows next: the folder just made with "New Folder". */
 +    private var pendingSetup: String? = null
 +
@@ -686,6 +748,51 @@ index 0000000..f2ab4b7
 +        }
 +        return app.copy(label = label)
 +    }
++
++    /** Edit Favorites lists Home's slots: a folder shows its marker there, so it reads as one. */
++    fun forFavorites(context: Context, app: AppListItem): AppListItem {
++        if (!isFolder(app.activityPackage)) return app
++        val name = find(context, app.activityClass)?.name ?: app.activityLabel
++        return app.copy(activityLabel = name, customLabel = "$name \u203A")
++    }
++
++    /**
++     * Edit Favorites, tap on a row. A ticked folder opens a menu (Arrange Apps / Edit Apps / Rename /
++     * Remove from Home) instead of unticking; [untick] is stock's toggle. False: stock goes on.
++     */
++    fun favoritesTap(app: AppListItem, ticked: Boolean, untick: () -> Unit): Boolean {
++        if (!isFolder(app.activityPackage) || !ticked) return false
++        val activity = lastActivity?.get() ?: return false
++        val folderId = app.activityClass
++        val folder = find(activity, folderId) ?: return false
++        val dialogs = ComposeDialogManager(activity, activity)
++        val options = listOf(
++            R.string.home_folders_menu_arrange, R.string.home_folders_menu_apps,
++            R.string.home_folders_menu_rename, R.string.home_folders_menu_remove
++        )
++        dialogs.showSheet {
++            SingleChoiceSheet(
++                title = folder.name, options = options, selectedIndex = null,
++                optionLabel = { activity.getString(it) },
++                onSelect = { option, _ ->
++                    dialogs.dismissAll()
++                    activity.window.decorView.post {
++                        when (option) {
++                            R.string.home_folders_menu_remove -> untick()
++                            R.string.home_folders_menu_arrange -> PatcherLock.guard(dialogs) { arrange(dialogs, folderId) }
++                            R.string.home_folders_menu_apps -> PatcherLock.guard(dialogs) { editApps(dialogs, folderId) }
++                            R.string.home_folders_menu_rename -> PatcherLock.guard(dialogs) { rename(dialogs, folderId) {} }
++                        }
++                    }
++                },
++                onDismiss = { dialogs.dismissAll() }
++            )
++        }
++        return true
++    }
++
++    /** The activity Home last drew in: Edit Favorites (no Home view of its own) shows sheets there. */
++    private var lastActivity: WeakReference<Activity>? = null
 +
 +    // ---------------------------------------------------------------- hooks: Home rendering
 +
@@ -726,6 +833,7 @@ index 0000000..f2ab4b7
 +        val kit = kitOf(view)
 +        kit.renderer = renderer
 +        kit.state = state
++        context.findActivity()?.let { if (lastActivity?.get() !== it) lastActivity = WeakReference(it) }
 +        // Read, so this pager redraws its folder labels when a folder or the marker changes
 +        // (also from a profile switch or a restore).
 +        version.intValue
@@ -747,7 +855,11 @@ index 0000000..f2ab4b7
 +        return Modifier.onGloballyPositioned { kit.pager = it.boundsInWindow() }
 +    }
 +
-+    /** On every Home row: records a folder slot's bounds and, with Fast hold, opens it on a short hold. */
++    /**
++     * On every Home row: records a folder slot's bounds and opens the folder after [holdMs] of
++     * holding still, sooner than the phone's own long press (HomeFragment's hold hook is only a
++     * fallback for it).
++     */
 +    @Composable
 +    fun slotModifier(app: HomeAppUiState): Modifier {
 +        if (!isFolder(app.activityPackage) || LocalInFolder.current) return Modifier
@@ -759,9 +871,9 @@ index 0000000..f2ab4b7
 +            .pointerInput(app.id, app.activityClass) {
 +                awaitEachGesture {
 +                    val down = awaitFirstDown(requireUnconsumed = false)
-+                    if (int(context, KEY_HOLD, HOLD_NORMAL) != HOLD_FAST || EditModeHelper.isEditMode() || open != null) return@awaitEachGesture
++                    if (EditModeHelper.isEditMode() || open != null) return@awaitEachGesture
 +                    val slop = viewConfiguration.touchSlop
-+                    val released = withTimeoutOrNull(FAST_HOLD_MS) {
++                    val released = withTimeoutOrNull(holdMs(context)) {
 +                        while (true) {
 +                            val event = awaitPointerEvent()
 +                            val change = event.changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull true
@@ -789,12 +901,12 @@ index 0000000..f2ab4b7
 +        return true
 +    }
 +
-+    /** HomeFragment, long press on a slot (the phone's long-press time): a folder opens for hold-and-drag. */
++    /** HomeFragment, long press on a slot (the phone's long-press time): a fallback, the slot's own timer is quicker. */
 +    fun onSlotHold(activity: Activity?, homeView: View?, app: HomeAppUiState, changeSlot: () -> Unit): Boolean {
 +        if (!isFolder(app.activityPackage) || activity == null || EditModeHelper.isEditMode()) return false
 +        val current = open
 +        if (current != null) {
-+            // Fast hold got there first: just remember how to change the slot.
++            // The slot's own timer got there first: just remember how to change the slot.
 +            if (current.slotId == app.id) current.changeSlot = changeSlot
 +            return true
 +        }
@@ -816,6 +928,8 @@ index 0000000..f2ab4b7
 +    ) {
 +        var tracking = false
 +        var cancelSent = false
++        /** The finger has been off the folder name during this drag. */
++        var leftHeader = false
 +        var watcher: LifecycleEventObserver? = null
 +        val page = mutableIntStateOf(0)
 +        val pages = mutableIntStateOf(1)
@@ -1030,7 +1144,10 @@ index 0000000..f2ab4b7
 +    /** The row at height [y]: rows count across the whole strip, not just their text. */
 +    private fun rowAt(o: Open, y: Float): Int? = o.rowBounds.entries.firstOrNull { y >= it.value.top && y < it.value.bottom }?.key
 +
++    private fun onHeader(o: Open, y: Float) = o.headerBounds?.let { y >= it.top && y < it.bottom } == true
++
 +    private fun track(o: Open, x: Float, y: Float) {
++        if (o.headerBounds != null && !onHeader(o, y)) o.leftHeader = true
 +        val row = rowAt(o, y)
 +        if (row != o.hovered.value) {
 +            o.hovered.value = row
@@ -1060,7 +1177,8 @@ index 0000000..f2ab4b7
 +        o.hovered.value = null
 +        when {
 +            row != null -> launchAt(o, row)
-+            o.headerBounds?.let { y >= it.top && y < it.bottom } == true -> {}   // like a tap: stays open
++            // Lifted without leaving the name: like a tap, it stays open. Slid away and back: closes.
++            onHeader(o, y) -> if (o.leftHeader) close()
 +            o.dotsBounds?.contains(at) == true -> {}
 +            else -> close()
 +        }
@@ -1513,10 +1631,10 @@ index 0000000..f2ab4b7
 +}
 diff --git a/app/src/main/res/values/strings_home_folders.xml b/app/src/main/res/values/strings_home_folders.xml
 new file mode 100644
-index 0000000..1719734
+index 0000000..87f5ef8
 --- /dev/null
 +++ b/app/src/main/res/values/strings_home_folders.xml
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,67 @@
 +<?xml version="1.0" encoding="utf-8"?>
 +<!-- inkOS-Patcher: home-folders patch. -->
 +<resources>
@@ -1531,6 +1649,7 @@ index 0000000..1719734
 +    <string name="home_folders_menu_arrange">Arrange</string>
 +    <string name="home_folders_menu_change_slot">Change Slot</string>
 +    <string name="home_folders_menu_delete">Delete Folder</string>
++    <string name="home_folders_menu_remove">Remove from Home</string>
 +    <string name="home_folders_rename_title">Folder name</string>
 +    <string name="home_folders_apps_title">Apps in %1$s</string>
 +    <string name="home_folders_arrange_title">Arrange %1$s</string>
@@ -1555,7 +1674,7 @@ index 0000000..1719734
 +    <string name="home_folders_hold_title">Folder Hold ✦</string>
 +    <string name="home_folders_hold_normal">Normal</string>
 +    <string name="home_folders_hold_fast">Fast</string>
-+    <string name="desc_home_folders_hold">How long to hold a folder before it opens for hold-and-drag. Normal uses your phone\'s long-press time; Fast is 0.25 s.</string>
++    <string name="desc_home_folders_hold">How long to hold a folder before it opens for hold-and-drag. Normal is 0.3 s, Fast is 0.15 s.</string>
 +
 +    <string name="home_folders_backdrop_title">Folder Background ✦</string>
 +    <string name="home_folders_backdrop_auto">Auto</string>
