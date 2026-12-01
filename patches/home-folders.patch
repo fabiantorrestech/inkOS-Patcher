@@ -1,4 +1,4 @@
-From d98aa5c9ababa483d5f608db31f85bccb35d108c Mon Sep 17 00:00:00 2001
+From d675f5a1de028ce72e124ae0847f479c92a6e1ce Mon Sep 17 00:00:00 2001
 From: inkOS Patcher <inkos-patcher@example.invalid>
 Date: Tue, 1 Dec 2026 19:49:07 +0000
 Subject: [PATCH] Home: folders in home slots, tap or hold-and-drag
@@ -11,7 +11,7 @@ Adds folders to Home: a home slot can hold a named list of apps.
 
 - Make one by holding an empty home slot and picking "New Folder ✦" (the
   first item of the picker, with folders no longer on Home under it and a
-  line before the apps); name it, then tick its apps.
+  line before the apps); name it, then pick its apps in the editor.
 - A folder slot is a separator-type item (package
   com.inkos.separator.folder, the folder id as its activity), so edit-mode
   dragging, page sizes, Edit Favorites, profiles and backups keep working,
@@ -35,14 +35,16 @@ Adds folders to Home: a home slot can hold a named list of apps.
   tap the dots, or, mid-drag, rest on the dots.
 - Tap outside, Back, the folder name, leaving Home or launching an app
   closes it. "Folder Fade ✦": Instant (default, e-ink) or Smooth (0.2 s).
-- Hold the folder name in an open folder (or tap the folder in edit mode)
-  for Rename / Edit Apps / Arrange (A-Z or Custom; drag handle or arrows) /
-  Change Slot /
-  Delete. The menu goes through PatcherLock.guard, so while the drawer is
-  locked a folder cannot bring apps back without the unlock.
-- Edit Favorites shows a folder with its marker; tapping a ticked folder
-  opens Arrange Apps / Edit Apps / Rename / Remove from Home (the first
-  three behind the lock).
+- The folder editor, one full-screen page: tap the name to rename it,
+  Order A-Z or Custom, the folder's apps on top (drag by the handle or
+  use the arrows; untick to take one out) and every other app below
+  (tick to add it at the end); Save or Cancel/Back. Opened by tapping a
+  ticked folder in Edit Favorites (with "Remove from Home"), or from the
+  menu you get by holding the folder name in an open folder or tapping
+  the folder in edit mode (Edit Folder / Change Slot / Delete Folder).
+  Both go through PatcherLock.guard, so while the drawer is locked a
+  folder cannot bring apps back without the unlock.
+- Edit Favorites shows a folder with its marker.
 - "Folder Marker ✦" on Home: "Name ›" (default), "Name/", "Name (count)"
   or none.
 - Stored as HOME_FOLDERS in the main prefs (profiles and backups carry
@@ -68,9 +70,9 @@ Claude-Session: https://claude.ai/code/session_01AeXNKivUGUg3askUMGJmzf
  .../github/gezimos/inkos/ui/compose/AppsUI.kt |    3 +-
  .../github/gezimos/inkos/ui/compose/HomeUI.kt |   14 +-
  .../inkos/ui/folders/HomeFolderRows.kt        |  177 +++
- .../gezimos/inkos/ui/folders/HomeFolders.kt   | 1223 +++++++++++++++++
+ .../gezimos/inkos/ui/folders/HomeFolders.kt   | 1298 +++++++++++++++++
  .../main/res/values/strings_home_folders.xml  |   67 +
- 10 files changed, 1489 insertions(+), 6 deletions(-)
+ 10 files changed, 1564 insertions(+), 6 deletions(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/folders/HomeFolderRows.kt
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/folders/HomeFolders.kt
  create mode 100644 app/src/main/res/values/strings_home_folders.xml
@@ -402,10 +404,10 @@ index 0000000..f927750
 +}
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/folders/HomeFolders.kt b/app/src/main/java/com/github/gezimos/inkos/ui/folders/HomeFolders.kt
 new file mode 100644
-index 0000000..c78a8a9
+index 0000000..ea1f61c
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/folders/HomeFolders.kt
-@@ -0,0 +1,1223 @@
+@@ -0,0 +1,1298 @@
 +package com.github.gezimos.inkos.ui.folders
 +
 +// inkOS-Patcher: home-folders patch.
@@ -453,6 +455,11 @@ index 0000000..c78a8a9
 +import androidx.activity.ComponentActivity
 +import androidx.activity.compose.BackHandler
 +import androidx.compose.foundation.background
++import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
++import androidx.compose.material.icons.rounded.CheckBox
++import androidx.compose.foundation.layout.systemBarsPadding
++import androidx.compose.foundation.lazy.items
++import androidx.compose.foundation.lazy.LazyColumn
 +import androidx.compose.foundation.border
 +import androidx.compose.foundation.clickable
 +import androidx.compose.foundation.gestures.awaitEachGesture
@@ -757,37 +764,14 @@ index 0000000..c78a8a9
 +    }
 +
 +    /**
-+     * Edit Favorites, tap on a row. A ticked folder opens a menu (Arrange Apps / Edit Apps / Rename /
-+     * Remove from Home) instead of unticking; [untick] is stock's toggle. False: stock goes on.
++     * Edit Favorites, tap on a row. A ticked folder opens the folder editor (with "Remove from
++     * Home", which is stock's untick: [untick]) instead of unticking. False: stock goes on.
 +     */
 +    fun favoritesTap(app: AppListItem, ticked: Boolean, untick: () -> Unit): Boolean {
 +        if (!isFolder(app.activityPackage) || !ticked) return false
 +        val activity = lastActivity?.get() ?: return false
-+        val folderId = app.activityClass
-+        val folder = find(activity, folderId) ?: return false
-+        val dialogs = ComposeDialogManager(activity, activity)
-+        val options = listOf(
-+            R.string.home_folders_menu_arrange, R.string.home_folders_menu_apps,
-+            R.string.home_folders_menu_rename, R.string.home_folders_menu_remove
-+        )
-+        dialogs.showSheet {
-+            SingleChoiceSheet(
-+                title = folder.name, options = options, selectedIndex = null,
-+                optionLabel = { activity.getString(it) },
-+                onSelect = { option, _ ->
-+                    dialogs.dismissAll()
-+                    activity.window.decorView.post {
-+                        when (option) {
-+                            R.string.home_folders_menu_remove -> untick()
-+                            R.string.home_folders_menu_arrange -> PatcherLock.guard(dialogs) { arrange(dialogs, folderId) }
-+                            R.string.home_folders_menu_apps -> PatcherLock.guard(dialogs) { editApps(dialogs, folderId) }
-+                            R.string.home_folders_menu_rename -> PatcherLock.guard(dialogs) { rename(dialogs, folderId) {} }
-+                        }
-+                    }
-+                },
-+                onDismiss = { dialogs.dismissAll() }
-+            )
-+        }
++        if (find(activity, app.activityClass) == null) return false
++        openEditor(activity, app.activityClass, untick)
 +        return true
 +    }
 +
@@ -1215,7 +1199,7 @@ index 0000000..c78a8a9
 +            modifier = Modifier
 +                .fillMaxSize()
 +                .background(scrim)
-+                .clickable(interactionSource = noRipple, indication = null) { close() }
++                .clickable(interactionSource = noRipple, indication = null) { o.view.post { close() } }
 +        ) {
 +            val at = frame.origin
 +            // Everything is placed in window coordinates, as Home measured them.
@@ -1292,7 +1276,7 @@ index 0000000..c78a8a9
 +                                }
 +                                onPage.forEachIndexed { i, shown ->
 +                                    Box(modifier = Modifier.onGloballyPositioned { o.rowBounds[i] = it.boundsInWindow() }) {
-+                                        renderer(shown.ui, o.hovered.value == i, { launch(o, shown.app) }, {})
++                                        renderer(shown.ui, o.hovered.value == i, { o.view.post { launch(o, shown.app) } }, {})
 +                                    }
 +                                }
 +                            }
@@ -1324,11 +1308,15 @@ index 0000000..c78a8a9
 +    @Composable
 +    private fun Header(o: Open, renderer: FolderRowRenderer, slotApp: HomeAppUiState) {
 +        Box(modifier = Modifier.onGloballyPositioned { o.headerBounds = it.boundsInWindow() }) {
-+            renderer(slotApp, false, { close() }) {
-+                val activity = o.activity
-+                val changeSlot = o.changeSlot
-+                close(instant = true)
-+                showMenu(activity, o.slotId, o.folderId, changeSlot)
++            // Closing removes this very view, so it waits for the next frame: Compose still uses
++            // the row (the long-press buzz) right after these callbacks return.
++            renderer(slotApp, false, { o.view.post { close() } }) {
++                o.view.post {
++                    val activity = o.activity
++                    val changeSlot = o.changeSlot
++                    close(instant = true)
++                    showMenu(activity, o.slotId, o.folderId, changeSlot)
++                }
 +            }
 +        }
 +    }
@@ -1360,15 +1348,13 @@ index 0000000..c78a8a9
 +        try { viewModel(activity)?.refreshHomeAppsUiState(activity) } catch (_: Exception) {}
 +    }
 +
-+    /** Rename / Edit Apps / Arrange / Change Slot / Delete. Behind the drawer lock. */
++    /** Edit Folder / Change Slot / Delete Folder. Behind the drawer lock. */
 +    private fun showMenu(activity: Activity, slotId: Int, folderId: String, changeSlot: (() -> Unit)?) {
 +        val dialogs = ComposeDialogManager(activity, activity)
 +        PatcherLock.guard(dialogs) {
 +            val folder = find(activity, folderId) ?: return@guard
 +            val options = buildList {
-+                add(R.string.home_folders_menu_rename)
-+                add(R.string.home_folders_menu_apps)
-+                add(R.string.home_folders_menu_arrange)
++                add(R.string.home_folders_menu_edit)
 +                if (changeSlot != null) add(R.string.home_folders_menu_change_slot)
 +                add(R.string.home_folders_menu_delete)
 +            }
@@ -1382,9 +1368,8 @@ index 0000000..c78a8a9
 +                        dialogs.dismissAll()
 +                        activity.window.decorView.post {
 +                            when (option) {
-+                                R.string.home_folders_menu_rename -> rename(dialogs, folderId) {}
-+                                R.string.home_folders_menu_apps -> editApps(dialogs, folderId)
-+                                R.string.home_folders_menu_arrange -> arrange(dialogs, folderId)
++                                // Already unlocked for this menu.
++                                R.string.home_folders_menu_edit -> showEditor(activity, dialogs, folderId, untick = null)
 +                                R.string.home_folders_menu_change_slot -> changeSlot?.invoke()
 +                                R.string.home_folders_menu_delete -> confirmDelete(dialogs, folderId)
 +                            }
@@ -1396,28 +1381,27 @@ index 0000000..c78a8a9
 +        }
 +    }
 +
-+    /** A folder just made with "New Folder": name it, then pick its apps. */
++    /** A folder just made with "New Folder": name it, then the editor to pick its apps. */
 +    private fun setUpNew(activity: Activity, folderId: String) {
 +        val dialogs = ComposeDialogManager(activity, activity)
-+        rename(dialogs, folderId) { activity.window.decorView.post { PatcherLock.guard(dialogs) { editApps(dialogs, folderId) } } }
-+    }
-+
-+    private fun rename(dialogs: ComposeDialogManager, folderId: String, then: () -> Unit) {
-+        val activity = dialogs.activity
 +        val folder = find(activity, folderId) ?: return
 +        dialogs.showInputDialog(activity, activity.getString(R.string.home_folders_rename_title), folder.name) { text ->
 +            val name = text.trim().replace('\n', ' ')
 +            if (name.isNotEmpty()) {
 +                save(activity, folder.copy(name = name))
-+                // Stock inkOS (and backups read by it) shows the stored slot label: keep it current.
-+                val prefs = Prefs(activity)
-+                for (i in 0 until prefs.homeAppsNum) {
-+                    val slot = prefs.getHomeAppModel(i)
-+                    if (isFolder(slot.activityPackage) && slot.activityClass == folderId) prefs.setHomeAppModel(i, slotItem(folderId, name))
-+                }
++                relabelSlots(activity, folderId, name)
 +                refreshHome(activity)
 +            }
-+            then()
++            activity.window.decorView.post { openEditor(activity, folderId, untick = null) }
++        }
++    }
++
++    /** Stock inkOS (and backups read by it) shows the stored slot label: keep it current. */
++    private fun relabelSlots(activity: Activity, folderId: String, name: String) {
++        val prefs = Prefs(activity)
++        for (i in 0 until prefs.homeAppsNum) {
++            val slot = prefs.getHomeAppModel(i)
++            if (isFolder(slot.activityPackage) && slot.activityClass == folderId) prefs.setHomeAppModel(i, slotItem(folderId, name))
 +        }
 +    }
 +
@@ -1432,127 +1416,220 @@ index 0000000..c78a8a9
 +
 +    private fun entryOf(context: Context, app: AppListItem) = Entry(app.activityPackage, app.activityClass, serialOf(context, app.user))
 +
-+    private fun editApps(dialogs: ComposeDialogManager, folderId: String) {
-+        val activity = dialogs.activity
-+        val vm = viewModel(activity) ?: return
-+        val folder = find(activity, folderId) ?: return
-+        dialogs.showSheet {
-+            val appsFlow = remember { vm.getAppList(includeHiddenApps = true, flag = null) }
-+            val apps by appsFlow.collectAsState()
-+            var shown by remember { mutableStateOf<List<AppListItem>>(emptyList()) }
-+            if (shown.isEmpty() && apps.isNotEmpty()) shown = candidates(activity, apps)
-+            val title = activity.getString(R.string.home_folders_apps_title, folder.name)
-+            if (shown.isEmpty()) {
-+                SheetTitle(title)
-+                Text(stringResource(R.string.home_folders_loading), style = SettingsTheme.typography.item,
-+                    color = Theme.colors.text, modifier = Modifier.padding(vertical = 8.dp))
-+            } else {
-+                val list = shown
-+                val current = folder.entries.toSet()
-+                MultiChoiceSheet(
-+                    title = title,
-+                    items = list.map { it.label },
-+                    initialChecked = BooleanArray(list.size) { entryOf(activity, list[it]) in current },
-+                    onConfirm = { picked ->
-+                        val chosen = picked.map { entryOf(activity, list[it]) }
-+                        val known = list.map { entryOf(activity, it) }.toSet()
-+                        val latest = find(activity, folderId) ?: return@MultiChoiceSheet
-+                        // Keep the order of apps that stay (and of apps not installed right now); new ones go last.
-+                        val kept = latest.entries.filter { it in chosen || it !in known }
-+                        save(activity, latest.copy(entries = kept + chosen.filter { it !in kept }))
-+                        refreshHome(activity)
-+                    },
-+                    onDismiss = { dialogs.dismissAll() }
-+                )
-+            }
-+        }
++    // ---------------------------------------------------------------- the folder editor
++    // One full-screen page for everything in a folder: its name (tap it), its order (A-Z or your
++    // own), its apps at the top (drag by the handle or use the arrows; untick to take one out) and
++    // every other app below (tick to add it at the end). Save keeps it, Cancel or Back drops it.
++    // From Edit Favorites it also has "Remove from Home". A plain view over the screen, like the
++    // folder layer, so it opens over Home and over Edit Favorites alike.
++
++    private var editorView: ComposeView? = null
++
++    private fun closeEditor() {
++        val view = editorView ?: return
++        editorView = null
++        view.post { (view.parent as? ViewGroup)?.removeView(view) }
 +    }
 +
-+    /** The folder's order: A-Z, or your own (set with the arrows; moving an app makes it Custom). */
-+    private fun arrange(dialogs: ComposeDialogManager, folderId: String) {
-+        val activity = dialogs.activity
++    /** Opens the folder editor, after the drawer lock's unlock when it is locked. */
++    fun openEditor(activity: Activity, folderId: String, untick: (() -> Unit)?) {
++        val dialogs = ComposeDialogManager(activity, activity)
++        PatcherLock.guard(dialogs) { activity.window.decorView.post { showEditor(activity, dialogs, folderId, untick) } }
++    }
++
++    private fun showEditor(activity: Activity, dialogs: ComposeDialogManager, folderId: String, untick: (() -> Unit)?) {
++        if (editorView != null) return
 +        val folder = find(activity, folderId) ?: return
-+        val shown = resolve(activity, folder.copy(order = Order.CUSTOM), null)
-+        val labels = shown.associate { entryOf(activity, it.app) to it.label }
-+        dialogs.showSheet {
-+            val rows = remember {
-+                val start = folder.entries.filter { it in labels }
-+                (if (folder.order == Order.ALPHA) start.sortedWith(compareBy(collator()) { labels[it].orEmpty() }) else start).toMutableStateList()
++        val vm = viewModel(activity) ?: return
++        val root = activity.window.decorView.findViewById<ViewGroup>(android.R.id.content) ?: return
++        val isDark = Prefs(activity).appTheme == Constants.Theme.Dark
++        val view = ComposeView(activity)
++        view.setContent {
++            SettingsTheme(isDark) {
++                BackHandler { closeEditor() }
++                FolderEditor(activity, dialogs, vm, folder, untick)
 +            }
-+            var order by remember { mutableStateOf(folder.order) }
-+            val text = Theme.colors.text
-+            SheetTitle(activity.getString(R.string.home_folders_arrange_title, folder.name))
-+            Row(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
++        }
++        root.addView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
++        editorView = view
++    }
++
++    @Composable
++    private fun FolderEditor(activity: Activity, dialogs: ComposeDialogManager, vm: MainViewModel, folder: Folder, untick: (() -> Unit)?) {
++        val appsFlow = remember { vm.getAppList(includeHiddenApps = true, flag = null) }
++        val apps by appsFlow.collectAsState()
++        val all = remember(apps) { candidates(activity, apps) }
++        val byEntry = remember(all) { all.associateBy { entryOf(activity, it) } }
++        fun label(e: Entry) = byEntry[e]?.label ?: e.packageName
++        // In folder order. Apps not installed now stay in the list (kept on Save) but are not shown.
++        val inFolder = remember { folder.entries.toMutableStateList() }
++        var order by remember { mutableStateOf(folder.order) }
++        var name by remember { mutableStateOf(folder.name) }
++        val text = Theme.colors.text
++        val bg = Theme.colors.background
++        val dim = text.copy(alpha = 0.6f)
++
++        fun sortIfAlpha() {
++            if (order != Order.ALPHA) return
++            val sorted = inFolder.sortedWith(compareBy(collator()) { label(it) })
++            if (sorted != inFolder.toList()) { inFolder.clear(); inFolder.addAll(sorted) }
++        }
++        LaunchedEffect(byEntry) { sortIfAlpha() }
++        val shown = inFolder.filter { it in byEntry }
++        val others = all.filter { entryOf(activity, it) !in inFolder }
++
++        /** Moves the shown app at [from] to the place of the shown app at [to]: your own order from now. */
++        fun move(from: Int, to: Int) {
++            val list = inFolder.filter { it in byEntry }
++            val target = to.coerceIn(0, list.lastIndex)
++            if (from !in list.indices || target == from) return
++            val moving = list[from]
++            val anchor = list[target]
++            inFolder.remove(moving)
++            val at = inFolder.indexOf(anchor)
++            inFolder.add(if (target > from) at + 1 else at, moving)
++            order = Order.CUSTOM
++            tick()
++        }
++
++        val rowHeight = 48.dp
++        val rowPx = with(LocalDensity.current) { rowHeight.toPx() }
++        var dragging by remember { mutableStateOf<Entry?>(null) }
++        var dragOffset by remember { mutableFloatStateOf(0f) }
++
++        Column(
++            modifier = Modifier
++                .fillMaxSize()
++                .background(bg)
++                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }
++                .systemBarsPadding()
++                .padding(horizontal = 16.dp, vertical = 12.dp)
++        ) {
++            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
++                HeaderText(stringResource(R.string.cancel)) { closeEditor() }
++                Text(
++                    text = "$name ✎",
++                    style = SettingsTheme.typography.title, color = text, maxLines = 1,
++                    modifier = Modifier
++                        .weight(1f)
++                        .padding(horizontal = 8.dp)
++                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
++                            dialogs.showInputDialog(activity, activity.getString(R.string.home_folders_rename_title), name) { typed ->
++                                typed.trim().replace('\n', ' ').takeIf { it.isNotEmpty() }?.let { name = it }
++                            }
++                        },
++                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
++                )
++                HeaderText(stringResource(R.string.btn_save)) {
++                    val latest = find(activity, folder.id) ?: folder
++                    save(activity, latest.copy(name = name, order = order, entries = inFolder.toList()))
++                    if (name != latest.name) relabelSlots(activity, folder.id, name)
++                    refreshHome(activity)
++                    closeEditor()
++                }
++            }
++            Row(modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
 +                Text(stringResource(R.string.home_folders_order), style = SettingsTheme.typography.item, color = text, modifier = Modifier.weight(1f))
 +                Chip(stringResource(if (order == Order.ALPHA) R.string.home_folders_order_alpha else R.string.home_folders_order_custom)) {
 +                    order = if (order == Order.ALPHA) Order.CUSTOM else Order.ALPHA
-+                    if (order == Order.ALPHA) {
-+                        val sorted = rows.sortedWith(compareBy(collator()) { labels[it].orEmpty() })
-+                        rows.clear(); rows.addAll(sorted)
-+                    }
++                    sortIfAlpha()
++                    tick()
 +                }
 +            }
-+            // Drag an app by its handle (the rest of the row still scrolls the list), or use its arrows.
-+            val rowHeight = 48.dp
-+            val rowPx = with(LocalDensity.current) { rowHeight.toPx() }
-+            var dragging by remember { mutableStateOf<Entry?>(null) }
-+            var dragOffset by remember { mutableFloatStateOf(0f) }
-+            fun move(from: Int, to: Int) {
-+                val target = to.coerceIn(0, rows.lastIndex)
-+                if (from !in rows.indices || target == from) return
-+                rows.add(target, rows.removeAt(from)); order = Order.CUSTOM; tick()
-+            }
-+            Column(modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-+                rows.forEachIndexed { i, entry ->
-+                    key(entry) {
-+                        val isDragged = dragging == entry
-+                        val fg = if (isDragged) Theme.colors.background else text
-+                        val offset = if (isDragged) dragOffset.coerceIn(-i * rowPx, (rows.lastIndex - i) * rowPx) else 0f
-+                        Row(
-+                            modifier = Modifier
-+                                .zIndex(if (isDragged) 1f else 0f)
-+                                .graphicsLayer { translationY = offset }
-+                                .fillMaxWidth()
-+                                .height(rowHeight)
-+                                .background(if (isDragged) text else Theme.colors.background, RoundedCornerShape(8.dp)),
-+                            verticalAlignment = Alignment.CenterVertically
-+                        ) {
-+                            Box(
-+                                modifier = Modifier.size(40.dp).pointerInput(entry) {
-+                                    detectVerticalDragGestures(
-+                                        onDragStart = { dragging = entry; dragOffset = 0f },
-+                                        onDragEnd = {
-+                                            val from = rows.indexOf(entry)
-+                                            move(from, from + (dragOffset / rowPx).roundToInt())
-+                                            dragging = null; dragOffset = 0f
++            Text(stringResource(R.string.home_folders_editor_hint), style = SettingsTheme.typography.body, color = dim, modifier = Modifier.padding(bottom = 8.dp))
++
++            LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
++                item(key = "in") {
++                    Column {
++                        SectionTitle(stringResource(R.string.home_folders_editor_in, shown.size))
++                        if (shown.isEmpty()) {
++                            Text(
++                                stringResource(if (byEntry.isEmpty()) R.string.home_folders_loading else R.string.home_folders_editor_none),
++                                style = SettingsTheme.typography.body, color = dim, modifier = Modifier.padding(vertical = 12.dp)
++                            )
++                        }
++                        shown.forEachIndexed { i, entry ->
++                            key(entry) {
++                                val isDragged = dragging == entry
++                                val fg = if (isDragged) bg else text
++                                val offset = if (isDragged) dragOffset.coerceIn(-i * rowPx, (shown.lastIndex - i) * rowPx) else 0f
++                                Row(
++                                    modifier = Modifier
++                                        .zIndex(if (isDragged) 1f else 0f)
++                                        .graphicsLayer { translationY = offset }
++                                        .fillMaxWidth()
++                                        .height(rowHeight)
++                                        .background(if (isDragged) text else bg, RoundedCornerShape(8.dp)),
++                                    verticalAlignment = Alignment.CenterVertically
++                                ) {
++                                    Box(
++                                        modifier = Modifier.size(40.dp).pointerInput(entry) {
++                                            detectVerticalDragGestures(
++                                                onDragStart = { dragging = entry; dragOffset = 0f },
++                                                onDragEnd = {
++                                                    val from = inFolder.filter { it in byEntry }.indexOf(entry)
++                                                    move(from, from + (dragOffset / rowPx).roundToInt())
++                                                    dragging = null; dragOffset = 0f
++                                                },
++                                                onDragCancel = { dragging = null; dragOffset = 0f }
++                                            ) { change, amount -> change.consume(); dragOffset += amount }
 +                                        },
-+                                        onDragCancel = { dragging = null; dragOffset = 0f }
-+                                    ) { change, amount -> change.consume(); dragOffset += amount }
-+                                },
-+                                contentAlignment = Alignment.Center
-+                            ) { Icon(Icons.Rounded.DragHandle, contentDescription = null, tint = fg.copy(alpha = 0.6f)) }
-+                            Text(labels[entry].orEmpty(), style = SettingsTheme.typography.item, color = fg, maxLines = 1, modifier = Modifier.weight(1f))
-+                            Arrow(Icons.Rounded.KeyboardArrowUp, i > 0, fg) { move(i, i - 1) }
-+                            Arrow(Icons.Rounded.KeyboardArrowDown, i < rows.lastIndex, fg) { move(i, i + 1) }
++                                        contentAlignment = Alignment.Center
++                                    ) { Icon(Icons.Rounded.DragHandle, contentDescription = null, tint = fg.copy(alpha = 0.6f)) }
++                                    Text(label(entry), style = SettingsTheme.typography.item, color = fg, maxLines = 1,
++                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
++                                    Arrow(Icons.Rounded.KeyboardArrowUp, i > 0, fg) { move(i, i - 1) }
++                                    Arrow(Icons.Rounded.KeyboardArrowDown, i < shown.lastIndex, fg) { move(i, i + 1) }
++                                    Arrow(Icons.Rounded.CheckBox, true, fg) { inFolder.remove(entry); tick() }
++                                }
++                            }
++                        }
++                        Box(Modifier.fillMaxWidth().padding(vertical = 8.dp).height(1.dp).background(text.copy(alpha = 0.3f)))
++                        SectionTitle(stringResource(R.string.home_folders_editor_add))
++                    }
++                }
++                items(others, key = { "${it.activityPackage}/${it.activityClass}/${it.user.hashCode()}" }) { app ->
++                    Row(
++                        modifier = Modifier
++                            .fillMaxWidth()
++                            .height(rowHeight)
++                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
++                                inFolder.add(entryOf(activity, app)); sortIfAlpha(); tick()
++                            }
++                            .padding(start = 40.dp),
++                        verticalAlignment = Alignment.CenterVertically
++                    ) {
++                        Text(app.label, style = SettingsTheme.typography.item, color = text, maxLines = 1,
++                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
++                        Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
++                            Icon(Icons.Rounded.CheckBoxOutlineBlank, contentDescription = null, tint = text)
 +                        }
 +                    }
 +                }
 +            }
-+            Spacer(Modifier.size(12.dp))
-+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-+                Button(stringResource(R.string.cancel), Modifier.weight(1f)) { dialogs.dismissAll() }
-+                Button(stringResource(R.string.btn_save), Modifier.weight(1f)) {
-+                    val latest = find(activity, folderId)
-+                    if (latest != null) {
-+                        // Apps not installed right now keep their place at the end.
-+                        val missing = latest.entries.filter { it !in labels }
-+                        save(activity, latest.copy(order = order, entries = rows.toList() + missing))
-+                        refreshHome(activity)
-+                    }
-+                    dialogs.dismissAll()
++            if (untick != null) {
++                Spacer(Modifier.size(8.dp))
++                Button(stringResource(R.string.home_folders_menu_remove), Modifier.fillMaxWidth()) {
++                    untick()
++                    closeEditor()
 +                }
 +            }
 +        }
++    }
++
++    @Composable
++    private fun HeaderText(text: String, onClick: () -> Unit) {
++        Text(
++            text = text, style = SettingsTheme.typography.item, color = Theme.colors.text,
++            modifier = Modifier
++                .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) { onClick() }
++                .padding(vertical = 8.dp, horizontal = 4.dp)
++        )
++    }
++
++    @Composable
++    private fun SectionTitle(text: String) {
++        Text(text, style = SettingsTheme.typography.body, color = Theme.colors.text.copy(alpha = 0.6f), modifier = Modifier.padding(vertical = 6.dp))
 +    }
 +
 +    private fun confirmDelete(dialogs: ComposeDialogManager, folderId: String) {
@@ -1631,7 +1708,7 @@ index 0000000..c78a8a9
 +}
 diff --git a/app/src/main/res/values/strings_home_folders.xml b/app/src/main/res/values/strings_home_folders.xml
 new file mode 100644
-index 0000000..87f5ef8
+index 0000000..3b5c5c7
 --- /dev/null
 +++ b/app/src/main/res/values/strings_home_folders.xml
 @@ -0,0 +1,67 @@
@@ -1644,15 +1721,15 @@ index 0000000..87f5ef8
 +    <string name="home_folders_empty">Empty folder. Hold its name to add apps.</string>
 +    <string name="home_folders_loading">Loading apps…</string>
 +
-+    <string name="home_folders_menu_rename">Rename</string>
-+    <string name="home_folders_menu_apps">Edit Apps</string>
-+    <string name="home_folders_menu_arrange">Arrange</string>
++    <string name="home_folders_menu_edit">Edit Folder</string>
++    <string name="home_folders_editor_hint">Tap the name to rename. Drag an app by its handle, or use its arrows, to reorder (the order turns Custom). Untick to take an app out; tick one below to add it.</string>
++    <string name="home_folders_editor_in">In this folder (%1$d)</string>
++    <string name="home_folders_editor_none">No apps yet. Tick some below.</string>
++    <string name="home_folders_editor_add">Add apps</string>
 +    <string name="home_folders_menu_change_slot">Change Slot</string>
 +    <string name="home_folders_menu_delete">Delete Folder</string>
 +    <string name="home_folders_menu_remove">Remove from Home</string>
 +    <string name="home_folders_rename_title">Folder name</string>
-+    <string name="home_folders_apps_title">Apps in %1$s</string>
-+    <string name="home_folders_arrange_title">Arrange %1$s</string>
 +    <string name="home_folders_order">Order</string>
 +    <string name="home_folders_order_alpha">A–Z</string>
 +    <string name="home_folders_order_custom">Custom</string>
