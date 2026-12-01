@@ -4,7 +4,8 @@
 # Usage:  scripts/refresh-patch.sh <path to inkOS checkout> <release tag, e.g. v0.7> [patch name]
 #
 # Patch names: hide-until-search (default), page-indicator-options, app-drawer-toggle, page-layout,
-# settings-backup, launcher-profiles, drawer-lock-qr, widget-fade, home-apps-higher, tools-list.
+# settings-backup, launcher-profiles, drawer-lock-qr, widget-fade, home-apps-higher, tools-list,
+# home-folders.
 # Each patch lives as ONE commit on branch patch/<name> in the local inkOS clone.
 # A stacked patch (doc/adr/0002) is one commit on top of its base patch's branch instead of the
 # tag. Refreshing it refreshes the base first, so the base must rebase cleanly too.
@@ -23,7 +24,7 @@ BRANCH="patch/$NAME"
 # base, because CI applies patches/*.patch in name order.
 base_of() {
   case "$1" in
-    launcher-profiles|drawer-lock-qr|tools-list) echo "app-drawer-toggle" ;;
+    launcher-profiles|drawer-lock-qr|tools-list|home-folders) echo "app-drawer-toggle" ;;
     *) echo "" ;;
   esac
 }

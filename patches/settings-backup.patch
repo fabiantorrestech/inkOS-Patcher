@@ -1,4 +1,4 @@
-From f50bc15f7e59f901515afee8d348d40ea1fa0b9e Mon Sep 17 00:00:00 2001
+From 5f2d7bfd2d4f0b391acec84fba6a51ab36f8eb74 Mon Sep 17 00:00:00 2001
 From: inkOS Patcher <inkos-patcher@example.invalid>
 Date: Fri, 20 Nov 2026 20:44:34 +0000
 Subject: [PATCH] Backup: keep patcher settings in a vanilla-safe section
@@ -29,17 +29,17 @@ it replaces the current profiles.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01AeXNKn1J4RMNctKNJG3DJC
 ---
- .../gezimos/inkos/data/PatcherBackup.kt       | 220 ++++++++++++++++++
+ .../gezimos/inkos/data/PatcherBackup.kt       | 230 ++++++++++++++++++
  .../com/github/gezimos/inkos/data/Prefs.kt    |   5 +-
- 2 files changed, 224 insertions(+), 1 deletion(-)
+ 2 files changed, 234 insertions(+), 1 deletion(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/data/PatcherBackup.kt
 
 diff --git a/app/src/main/java/com/github/gezimos/inkos/data/PatcherBackup.kt b/app/src/main/java/com/github/gezimos/inkos/data/PatcherBackup.kt
 new file mode 100644
-index 0000000..635b3fd
+index 0000000..1b943bd
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/data/PatcherBackup.kt
-@@ -0,0 +1,220 @@
+@@ -0,0 +1,230 @@
 +package com.github.gezimos.inkos.data
 +
 +import android.content.Context
@@ -99,6 +99,14 @@ index 0000000..635b3fd
 +        "ANDROID_WIDGET_SWIPES" to Type.INT,
 +        "ANDROID_WIDGET_BLUR" to Type.INT,
 +        "TOOLS_LIST" to Type.STRING,                     // tools-list
++        "HOME_FOLDERS" to Type.STRING,                   // home-folders
++        "HOME_FOLDER_MARKER" to Type.INT,
++        "HOME_FOLDER_INDENT" to Type.INT,
++        "HOME_FOLDER_HOLD" to Type.INT,
++        "HOME_FOLDER_BACKDROP" to Type.INT,
++        "HOME_FOLDER_BACKDROP_AMOUNT" to Type.INT,
++        "HOME_FOLDER_BLUR" to Type.INT,
++        "HOME_FOLDER_FADE" to Type.INT,
 +        HOME_PAGE_SIZES to Type.STRING,                  // page-layout
 +        "APP_DRAWER_LOCK_METHOD" to Type.STRING,         // app-drawer-toggle (lock)
 +        "APP_DRAWER_LOCK_PASSWORD" to Type.STRING,
@@ -127,6 +135,8 @@ index 0000000..635b3fd
 +        "PAGE_INDICATOR_STYLE", "PAGE_INDICATOR_FADED_OPACITY", "PAGE_INDICATOR_FADE_STYLE",
 +        "ANDROID_WIDGET_FADE_MODE", "ANDROID_WIDGET_FADED_OPACITY", "ANDROID_WIDGET_LIT_SECONDS",
 +        "ANDROID_WIDGET_TOUCH_AREA", "ANDROID_WIDGET_FADE_STYLE", "ANDROID_WIDGET_BLUR",
++        "HOME_FOLDER_MARKER", "HOME_FOLDER_INDENT", "HOME_FOLDER_BACKDROP",
++        "HOME_FOLDER_BACKDROP_AMOUNT", "HOME_FOLDER_BLUR", "HOME_FOLDER_FADE",
 +        HOME_PAGE_SIZES
 +    )
 +

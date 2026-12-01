@@ -109,6 +109,19 @@ Builds [inkOS](https://github.com/gezimos/inkOS) releases with ten extra patches
 
   The list is saved in backups and per launcher profile.
 
+- **Folders: several apps in one home slot.** Hold an empty home slot and pick **New Folder ✦** (next to the dividers), name it, tick its apps. A folder sits in a normal slot, so it drags in edit mode and counts toward page sizes like any app:
+
+  | Part | How it works |
+  | --- | --- |
+  | Open it | **Tap** it: it stays open. Or **hold** it, keep your finger down, slide onto an app and lift to launch it; lift anywhere else to close. Lifting on the folder's own name leaves it open, like a tap. **Folder Hold ✦**: Normal (your phone's long-press time) or Fast (0.25 s). |
+  | How it looks | A layer over Home. Home never moves: it fades behind the folder, the folder name stays sharp in its own place, and its apps take the rows right under it (or right above it, near the bottom of the screen), drawn exactly like your home apps (font, size, caps, text islands, icons, badges), on a plain strip of your background colour so the faded apps never show through. **Folder Indent ✦**: 1 level (default) or Off. A long folder has pages: swipe, tap the dots, or rest on the dots while dragging. |
+  | Background | **Folder Background ✦**: Auto (toward your theme background, cleanest on e-ink; default), Lighten, Darken or None. **Amount ✦**: 10–90% or Custom 0–100 (default 80%). **Blur ✦**: Off (default), Light, Medium, Strong (Android 12+; smooth on normal screens, grainy and slow on e-ink). |
+  | Close | Tap outside, Back, tap the folder name, launch an app, or leave Home. **Folder Fade ✦**: Instant (default, one redraw on e-ink) or Smooth (0.2 s). |
+  | Edit it | Hold the folder name in an open folder (or tap the folder in edit mode): Rename, Edit Apps, Arrange (A–Z or your own order), Change Slot, Delete Folder (the apps stay installed). While the drawer is off and locked this menu needs your unlock, so a folder can't be used to get around the lock. |
+  | On Home | **Folder Marker ✦**: "Name ›" (default), "Name/", "Name (count)" or none. Stock inkOS shows a folder as a plain label that does nothing. |
+
+  The settings sit in Settings → Home, under **Apps on Home Screen**. Folders are saved in backups and per launcher profile.
+
 
 Unofficial build, not made by the inkOS developer. Supports inkOS **v0.6 and later**.
 
@@ -232,6 +245,18 @@ Sits on app-drawer-toggle (doc/adr/0002), for the lock.
 - **New file `res/values/strings_tools_list.xml`.** Its strings.
 - **`Constants.kt`.** The `OpenTools` action and its label (stock inkOS falls back to a gesture's default for an action name it doesn't know, so backups stay safe).
 - **`GestureHelper.kt`, `HomeUI.kt`, `SettingsFragment.kt`.** One line each: run the action, the quick menu item, the Tools List row.
+
+### What the home-folders patch changes
+
+Sits on app-drawer-toggle (doc/adr/0002), for the lock.
+
+- **New file `ui/folders/HomeFolders.kt`.** The stored folders (`HOME_FOLDERS`: per folder `#folder <id> <alpha|custom> <name>`, then one line per app, `package|activity|user serial`), the picker items, the open-folder layer (its own view over Home, placed from Home's measured rows), hold-and-drag, the blur and fade, and the edit menu.
+- **New file `ui/folders/HomeFolderRows.kt`.** The settings rows.
+- **New file `res/values/strings_home_folders.xml`.** Its strings.
+- **`HomeUI.kt`.** A few lines: hands the folder layer Home's own row drawing, records where the rows are, and adds the folder marker to a folder's label.
+- **`HomeFragment.kt`, `MainActivity.kt`, `AppsFragment.kt`, `MainViewModel.kt`, `SettingsFragment.kt`.** One line each: tap and hold on a folder slot, the rest of a hold-and-drag touch, the picker items, a picked "New Folder", the settings rows.
+- **Stored in a home slot as** package `com.inkos.separator.folder` with the folder id as its activity: stock inkOS treats it as a divider showing the folder's name.
+- **Stored settings:** `HOME_FOLDERS`, `HOME_FOLDER_HOLD` (backed up, per launcher profile), `HOME_FOLDER_MARKER`, `_INDENT`, `_BACKDROP`, `_BACKDROP_AMOUNT`, `_BLUR`, `_FADE` (also in theme exports).
 
 ### What the home-apps-higher patch changes
 
