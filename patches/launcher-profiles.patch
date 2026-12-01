@@ -376,7 +376,7 @@ index 0000000..4b5a744
 +}
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/profiles/LauncherProfiles.kt b/app/src/main/java/com/github/gezimos/inkos/ui/profiles/LauncherProfiles.kt
 new file mode 100644
-index 0000000..e9bb687
+index 0000000..c10e898
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/profiles/LauncherProfiles.kt
 @@ -0,0 +1,294 @@
@@ -520,7 +520,7 @@ index 0000000..e9bb687
 +            if (target == ProfileStore.activeId(activity)) return
 +            if (switchTo(activity, target)) restartHome(activity)
 +        } catch (e: Exception) {
-+            android.util.Log.w("LauncherProfiles", "evaluate failed", e)
++            android.util.Log.w("LauncherProfiles", "evaluate failed (${e.javaClass.simpleName})")
 +        }
 +    }
 +
