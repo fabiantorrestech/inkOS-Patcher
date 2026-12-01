@@ -1,4 +1,4 @@
-From 3ca89d06707e50f4756568a1791294dfcc4b6f2b Mon Sep 17 00:00:00 2001
+From e6533881749c8b7fa648094941d55735e9365fd8 Mon Sep 17 00:00:00 2001
 From: inkOS Patcher <inkos-patcher@example.invalid>
 Date: Mon, 30 Nov 2026 19:10:10 +0000
 Subject: [PATCH] Tools: a short list of set-aside apps on a gesture or the
@@ -44,7 +44,8 @@ calendar, clock, ...) without a Home slot and without the app drawer.
   (not a divider: it follows the fit), with the number in its hint. New
   tools go to the end. The editor code is a
   copy, so the two patches stay independent.
-- Set up in Settings > Home, at the end under Other Functions: "Tools ✦" (opens the card), with
+- Set up in its own "Tool Drawer ✦" section of Settings > Home, right
+  after Home Apps: "Tools ✦" (opens the card), with
   "Edit List ✦" (pick the apps: real launcher apps of any Android user;
   not shortcuts or inkOS's own screens) and "Arrange ✦" indented under
   it. Both sub-rows go through PatcherLock.guard, so while the drawer is
@@ -67,9 +68,9 @@ Claude-Session: https://claude.ai/code/session_01AeXNKivUGUg3askUMGJmzf
  .../gezimos/inkos/ui/SettingsFragment.kt      |    1 +
  .../gezimos/inkos/ui/compose/GestureHelper.kt |    1 +
  .../github/gezimos/inkos/ui/compose/HomeUI.kt |    1 +
- .../gezimos/inkos/ui/tools/ToolsList.kt       | 1069 +++++++++++++++++
- .../main/res/values/strings_tools_list.xml    |   29 +
- 6 files changed, 1107 insertions(+), 2 deletions(-)
+ .../gezimos/inkos/ui/tools/ToolsList.kt       | 1076 +++++++++++++++++
+ .../main/res/values/strings_tools_list.xml    |   30 +
+ 6 files changed, 1115 insertions(+), 2 deletions(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
  create mode 100644 app/src/main/res/values/strings_tools_list.xml
 
@@ -112,17 +113,17 @@ index d56c93a..71baf69 100644
              }
          }
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt b/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt
-index ef82574..04bb844 100644
+index ef82574..7c5fe0a 100644
 --- a/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt
-@@ -1309,6 +1309,7 @@ class SettingsFragment : Fragment() {
-             SettingsSwitch(text = stringResource(R.string.extend_home_apps_area), fontSize = titleFontSize,
-                 description = stringResource(R.string.desc_extend_area),
-                 defaultState = homeUiState.extendHomeAppsArea, onCheckedChange = { viewModel.setExtendHomeAppsArea(it) })
-+            com.github.gezimos.inkos.ui.tools.ToolsList.SettingsRow(dialogBuilder, titleFontSize) // inkOS-Patcher: tools-list
-         }
-     }
- 
+@@ -974,6 +974,7 @@ class SettingsFragment : Fragment() {
+                 description = stringResource(R.string.desc_home_alignment),
+                 onClick = { viewModel.setHomeAlignment((homeUiState.homeAlignment + 1) % 3) }
+             )
++            com.github.gezimos.inkos.ui.tools.ToolsList.SettingsSection(dialogBuilder, titleFontSize) // inkOS-Patcher: tools-list
+             // Clock Section
+             SettingsTitle(text = stringResource(R.string.clock_section), fontSize = titleFontSize)
+             SettingsSwitch(text = stringResource(R.string.show_clock), fontSize = titleFontSize,
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/compose/GestureHelper.kt b/app/src/main/java/com/github/gezimos/inkos/ui/compose/GestureHelper.kt
 index 6e3f17a..6bc1abd 100644
 --- a/app/src/main/java/com/github/gezimos/inkos/ui/compose/GestureHelper.kt
@@ -149,10 +150,10 @@ index c82a0ba..0c15472 100644
              title = stringResource(R.string.inkos_settings),
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
 new file mode 100644
-index 0000000..0b10ce4
+index 0000000..45ac2cb
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
-@@ -0,0 +1,1069 @@
+@@ -0,0 +1,1076 @@
 +package com.github.gezimos.inkos.ui.tools
 +
 +// inkOS-Patcher: tools-list patch.
@@ -174,7 +175,7 @@ index 0000000..0b10ce4
 +// order) or Random (a new order every time the card opens). Without dividers the pages fill up
 +// by themselves; a page with more tools than fit is split; two dividers together make an empty
 +// page, as on Home.
-+// The list is set up in Settings > Home (Other Functions), under "Tools ✦": "Edit List ✦" picks the apps
++// The list is set up in Settings > Home, section "Tool Drawer ✦" (after Home Apps), under "Tools ✦": "Edit List ✦" picks the apps
 +// and "Arrange ✦" opens the editor. Both go through PatcherLock.guard, so while the drawer is
 +// locked they need the unlock (otherwise Tools would be a way around the lock).
 +// Stored in the main prefs as [KEY]: one line per item in display order, a tool as
@@ -1161,8 +1162,15 @@ index 0000000..0b10ce4
 +        )
 +    }
 +
++    /** Settings > Home, right after the Home Apps group: its own "Tool Drawer ✦" section with [SettingsRow]. */
++    @Composable
++    fun SettingsSection(dialogs: ComposeDialogManager, titleFontSize: TextUnit) {
++        SettingsComposable.SettingsTitle(text = stringResource(R.string.tools_list_section), fontSize = titleFontSize)
++        SettingsRow(dialogs, titleFontSize)
++    }
++
 +    /**
-+     * Settings > Home, under Other Functions: "Tools ✦" (opens the card) with "Edit List ✦" and "Arrange ✦"
++     * The "Tool Drawer ✦" section of Settings > Home: "Tools ✦" (opens the card) with "Edit List ✦" and "Arrange ✦"
 +     * indented under it. Both sub-rows go through PatcherLock.guard, so while the drawer is locked
 +     * the tools cannot be changed without the unlock.
 +     */
@@ -1224,10 +1232,10 @@ index 0000000..0b10ce4
 +}
 diff --git a/app/src/main/res/values/strings_tools_list.xml b/app/src/main/res/values/strings_tools_list.xml
 new file mode 100644
-index 0000000..4abc768
+index 0000000..2bf2fda
 --- /dev/null
 +++ b/app/src/main/res/values/strings_tools_list.xml
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,30 @@
 +<?xml version="1.0" encoding="utf-8"?>
 +<!-- inkOS-Patcher: tools-list patch. Kept out of strings.xml so upstream edits never conflict.
 +     The trailing star marks buttons added by inkOS-Patcher; the action name in gesture pickers
@@ -1236,7 +1244,7 @@ index 0000000..4abc768
 +    <string name="tools_action">Tools</string>
 +    <string name="tools_list_title">Tools</string>
 +    <string name="tools_list_quick_menu">Tools ✦</string>
-+    <string name="tools_list_empty">No tools yet. Add them in Settings, Home, under Tools.</string>
++    <string name="tools_list_empty">No tools yet. Add them in Settings, Home, Tool Drawer.</string>
 +    <string name="tools_list_edit_title">Tools: pick apps</string>
 +    <string name="tools_list_arrange_title">Arrange tools</string>
 +    <string name="tools_list_arrange_hint">The Tools card fits %1$d tools a page: a dashed “card full” line shows where a longer page goes on to the next. Drag a divider to move tools between pages, or tap its arrows. Drag a tool by its handle to reorder it: its page then turns Custom. Tap a page\'s order to change it: A–Z, Custom, or Random (new each time Tools opens).</string>
@@ -1249,7 +1257,8 @@ index 0000000..4abc768
 +    <string name="tools_list_order_custom">Custom</string>
 +    <string name="tools_list_order_random">Random</string>
 +    <string name="tools_list_loading">Loading apps…</string>
-+    <!-- Settings > Home (Other Functions). The sub-rows sit indented under "Tools", so they drop its name. -->
++    <!-- Settings > Home, section "Tool Drawer" after Home Apps. The sub-rows sit indented under "Tools", so they drop its name. -->
++    <string name="tools_list_section">Tool Drawer ✦</string>
 +    <string name="tools_list_settings_title">Tools ✦</string>
 +    <string name="desc_tools_list">Apps kept within reach, also while the App Drawer is off. Opens with the Tools gesture action or the quick menu (pinch)</string>
 +    <string name="tools_list_edit_row">Edit List ✦</string>
