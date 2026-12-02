@@ -1,4 +1,4 @@
-From 60692ce5a87c1b3d9505097fb6e71ffbf864427e Mon Sep 17 00:00:00 2001
+From e41701d494c8ece10752ecc02d5568ce4bf29579 Mon Sep 17 00:00:00 2001
 From: inkOS Patcher <inkos-patcher@example.invalid>
 Date: Mon, 30 Nov 2026 19:10:10 +0000
 Subject: [PATCH] Tools: a short list of set-aside apps on a gesture or the
@@ -51,6 +51,11 @@ calendar, clock, ...) without a Home slot and without the app drawer.
   (not a divider: it follows the fit), with the number in its hint. New
   tools go to the end. The editor code is a
   copy, so the two patches stay independent.
+- The card's page dots have Home's page indicator options, under "Page
+  Dots ✦" (show or hide): Side (Auto away from the labels / Left /
+  Right), Auto-hide (Off, 1-10 s after the card opens or turns a page)
+  with Fades To and Fade (Smooth / Instant), Opacity and Style (Classic
+  / Pill). A copy of that patch's look with its own TOOLS_DOTS_* keys.
 - Set up in its own "Tool Drawer ✦" section of Settings > Home, right
   after Home Apps: "Tools ✦" (opens the card), with
   "Edit List ✦" indented under it, behind PatcherLock.guard, so while
@@ -73,9 +78,11 @@ Claude-Session: https://claude.ai/code/session_01AeXNKivUGUg3askUMGJmzf
  .../gezimos/inkos/ui/SettingsFragment.kt      |    1 +
  .../gezimos/inkos/ui/compose/GestureHelper.kt |    1 +
  .../github/gezimos/inkos/ui/compose/HomeUI.kt |    1 +
- .../gezimos/inkos/ui/tools/ToolsList.kt       | 1138 +++++++++++++++++
- .../main/res/values/strings_tools_list.xml    |   29 +
- 6 files changed, 1176 insertions(+), 2 deletions(-)
+ .../gezimos/inkos/ui/tools/ToolsDots.kt       |  309 +++++
+ .../gezimos/inkos/ui/tools/ToolsList.kt       | 1118 +++++++++++++++++
+ .../main/res/values/strings_tools_list.xml    |   60 +
+ 7 files changed, 1496 insertions(+), 2 deletions(-)
+ create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsDots.kt
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
  create mode 100644 app/src/main/res/values/strings_tools_list.xml
 
@@ -153,12 +160,327 @@ index c82a0ba..0c15472 100644
          // inkOS Settings
          SettingsComposable.SettingsHomeItem(
              title = stringResource(R.string.inkos_settings),
+diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsDots.kt b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsDots.kt
+new file mode 100644
+index 0000000..cf92f0b
+--- /dev/null
++++ b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsDots.kt
+@@ -0,0 +1,309 @@
++package com.github.gezimos.inkos.ui.tools
++
++// inkOS-Patcher: tools-list patch. The Tools card's page dots, with the same options as Home's
++// page indicator (page-indicator-options patch), set in Settings > Home > Tool Drawer under
++// "Page Dots ✦":
++//   - Page Dots: show or hide them (a swipe and the hidden dots' place still turn the page).
++//   - Side: Auto (away from the labels, as before), Left or Right.
++//   - Auto-hide: Off or 1 / 2 / 5 / 10 s after the card opened or last turned a page, they fade:
++//       Fades To: Nothing, 10-90%, or a custom percent; Fade: Smooth (in 250 / out 600 ms) or
++//       Instant (one frame, for e-ink).
++//   - Opacity: 10-100%, or a custom percent.
++//   - Style: Classic (small dim dots) or Pill (the current page drawn as a long pill, on a
++//     translucent backing, like android_shortcut_hub).
++// A copy of that patch's look on purpose, with its own keys: the two patches stay independent.
++
++import android.content.Context
++import android.os.Handler
++import android.os.Looper
++import android.widget.Toast
++import androidx.compose.animation.core.Animatable
++import androidx.compose.animation.core.tween
++import androidx.compose.foundation.background
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.interaction.MutableInteractionSource
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.fillMaxHeight
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.shape.CircleShape
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.material3.Text
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.LaunchedEffect
++import androidx.compose.runtime.remember
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.graphics.graphicsLayer
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.unit.TextUnit
++import androidx.compose.ui.unit.dp
++import androidx.core.content.edit
++import com.github.gezimos.inkos.R
++import com.github.gezimos.inkos.data.Prefs
++import com.github.gezimos.inkos.style.SettingsTheme
++import com.github.gezimos.inkos.style.Theme
++import com.github.gezimos.inkos.style.rememberScreenScale
++import com.github.gezimos.inkos.style.scaled
++import com.github.gezimos.inkos.ui.compose.SettingsComposable
++import com.github.gezimos.inkos.ui.dialogs.ComposeDialogManager
++import com.github.gezimos.inkos.ui.dialogs.SingleChoiceSheet
++import kotlinx.coroutines.delay
++
++object ToolsDots {
++    const val KEY_SHOW = "TOOLS_DOTS_SHOW"
++    const val KEY_SIDE = "TOOLS_DOTS_SIDE"
++    const val KEY_AUTO_HIDE = "TOOLS_DOTS_AUTO_HIDE"
++    const val KEY_FADED = "TOOLS_DOTS_FADED_OPACITY"
++    const val KEY_FADE = "TOOLS_DOTS_FADE_STYLE"
++    const val KEY_OPACITY = "TOOLS_DOTS_OPACITY"
++    const val KEY_STYLE = "TOOLS_DOTS_STYLE"
++
++    const val SIDE_AUTO = 0
++    const val SIDE_LEFT = 1
++    const val SIDE_RIGHT = 2
++    val AUTO_HIDE_SECONDS = listOf(0, 1, 2, 5, 10)
++    const val FADE_SMOOTH = 0
++    const val FADE_INSTANT = 1
++    const val STYLE_CLASSIC = 0
++    const val STYLE_PILL = 1
++    private const val FADE_IN_MS = 250
++    private const val FADE_OUT_MS = 600
++    private const val MAX_DOTS = 10
++
++    class Settings(
++        val show: Boolean, val side: Int, val autoHideSeconds: Int, val fadedOpacity: Int,
++        val fadeStyle: Int, val opacity: Int, val style: Int
++    )
++
++    fun read(context: Context): Settings {
++        val sp = Prefs(context).sharedPrefs
++        fun int(key: String, default: Int) = try { sp.getInt(key, default) } catch (_: Exception) { default }
++        return Settings(
++            show = try { sp.getBoolean(KEY_SHOW, true) } catch (_: Exception) { true },
++            side = int(KEY_SIDE, SIDE_AUTO),
++            autoHideSeconds = int(KEY_AUTO_HIDE, 0),
++            fadedOpacity = int(KEY_FADED, 0).coerceIn(0, 100),
++            fadeStyle = int(KEY_FADE, FADE_SMOOTH),
++            opacity = int(KEY_OPACITY, 100).coerceIn(1, 100),
++            style = int(KEY_STYLE, STYLE_CLASSIC)
++        )
++    }
++
++    /** Whether the dots go at the start (left) of the card; [labelsAtEnd]: Home is right-aligned. */
++    fun atStart(settings: Settings, labelsAtEnd: Boolean): Boolean = when (settings.side) {
++        SIDE_LEFT -> true
++        SIDE_RIGHT -> false
++        else -> labelsAtEnd // away from the labels
++    }
++
++    /**
++     * The card's page dots: [count] pages, [current] lit; a tap goes to the next page ([onNext]).
++     * Hidden dots keep their place, so the tap still works there. Auto-hide counts from the card
++     * opening and from every page turn.
++     */
++    @Composable
++    fun Dots(settings: Settings, count: Int, current: Int, onNext: () -> Unit) {
++        val shown = settings.opacity / 100f
++        // Fading to more than the shown opacity would make "hidden" brighter than "shown".
++        val faded = minOf(settings.fadedOpacity, settings.opacity) / 100f
++        val instant = settings.fadeStyle == FADE_INSTANT
++        val alpha = remember { Animatable(if (settings.show) shown else 0f) }
++        LaunchedEffect(current, settings) {
++            if (!settings.show) { alpha.snapTo(0f); return@LaunchedEffect }
++            if (instant || alpha.value == shown) alpha.snapTo(shown) else alpha.animateTo(shown, tween(FADE_IN_MS))
++            if (settings.autoHideSeconds > 0) {
++                delay(settings.autoHideSeconds * 1000L)
++                if (instant) alpha.snapTo(faded) else alpha.animateTo(faded, tween(FADE_OUT_MS))
++            }
++        }
++        val color = Theme.colors.text
++        Box(
++            modifier = Modifier
++                .width(28.dp)
++                .fillMaxHeight()
++                .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) { onNext() },
++            contentAlignment = Alignment.Center
++        ) {
++            Box(modifier = Modifier.graphicsLayer { this.alpha = alpha.value }) {
++                when {
++                    count > MAX_DOTS -> Text("${current + 1}/$count", style = SettingsTheme.typography.body,
++                        color = color.copy(alpha = 0.5f), maxLines = 1)
++                    settings.style == STYLE_PILL -> {
++                        // android_shortcut_hub's widget-stack dots, standing up.
++                        val base = 5.dp
++                        val pill = RoundedCornerShape(50)
++                        Column(
++                            modifier = Modifier
++                                .background(color.copy(alpha = 0.15f), pill)
++                                .padding(horizontal = base * 4f / 6f, vertical = base * 7f / 6f),
++                            verticalArrangement = Arrangement.spacedBy(base * 5f / 6f),
++                            horizontalAlignment = Alignment.CenterHorizontally
++                        ) {
++                            repeat(count) { i ->
++                                val active = i == current
++                                Box(Modifier.size(width = base, height = if (active) base * 14f / 6f else base)
++                                    .background(if (active) color else color.copy(alpha = 0.4f), pill))
++                            }
++                        }
++                    }
++                    else -> Column(
++                        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
++                        horizontalAlignment = Alignment.CenterHorizontally
++                    ) {
++                        repeat(count) { i ->
++                            Box(Modifier.size(5.dp).background(color.copy(alpha = if (i == current) 0.75f else 0.2f), CircleShape))
++                        }
++                    }
++                }
++            }
++        }
++    }
++
++    // ---------------------------------------------------------------- settings rows
++
++    @Composable
++    private fun Indent(level: Int, content: @Composable () -> Unit) {
++        Box(modifier = Modifier.padding(start = (16.dp * level).scaled(rememberScreenScale()))) { content() }
++    }
++
++    /**
++     * "Page Dots ✦" (a switch, under "Tools ✦") and its options one level deeper, Fades To and
++     * Fade one more under Auto-hide, as Home's page indicator rows.
++     */
++    @Composable
++    fun SettingsRows(dialogs: ComposeDialogManager, titleFontSize: TextUnit, level: Int) {
++        val context = LocalContext.current
++        val sp = remember(context) { Prefs(context).sharedPrefs }
++        val settings = rememberToolsSetting(sp) { read(context) }
++        fun put(key: String, value: Int) = sp.edit { putInt(key, value) }
++        val on = settings.show
++
++        Indent(level) {
++            SettingsComposable.SettingsSwitch(
++                text = stringResource(R.string.tools_dots_title), fontSize = titleFontSize,
++                description = stringResource(R.string.desc_tools_dots),
++                defaultState = settings.show,
++                onCheckedChange = { sp.edit { putBoolean(KEY_SHOW, it) } }
++            )
++        }
++        val sideLabels = listOf(stringResource(R.string.tools_dots_side_auto), stringResource(R.string.tools_dots_side_left),
++            stringResource(R.string.tools_dots_side_right))
++        Indent(level + 1) {
++            SettingsComposable.SettingsSelect(
++                title = stringResource(R.string.tools_dots_side_title),
++                option = sideLabels.getOrElse(settings.side) { sideLabels[0] },
++                description = stringResource(R.string.desc_tools_dots_side),
++                enabled = on, fontSize = titleFontSize,
++                onClick = { put(KEY_SIDE, (settings.side + 1) % sideLabels.size) }
++            )
++        }
++        Indent(level + 1) {
++            SettingsComposable.SettingsSelect(
++                title = stringResource(R.string.tools_dots_auto_hide_title),
++                option = if (settings.autoHideSeconds == 0) stringResource(R.string.tools_dots_off)
++                    else stringResource(R.string.tools_dots_seconds, settings.autoHideSeconds),
++                description = stringResource(R.string.desc_tools_dots_auto_hide),
++                enabled = on, fontSize = titleFontSize,
++                onClick = {
++                    val i = AUTO_HIDE_SECONDS.indexOf(settings.autoHideSeconds)
++                    put(KEY_AUTO_HIDE, AUTO_HIDE_SECONDS[(i + 1) % AUTO_HIDE_SECONDS.size])
++                }
++            )
++        }
++        val autoHideOn = on && settings.autoHideSeconds > 0
++        val fadedLabel: (Int) -> String = { if (it == 0) context.getString(R.string.tools_dots_faded_nothing) else "$it%" }
++        Indent(level + 2) {
++            SettingsComposable.SettingsSelect(
++                title = stringResource(R.string.tools_dots_faded_title),
++                option = fadedLabel(settings.fadedOpacity),
++                description = stringResource(R.string.desc_tools_dots_faded),
++                enabled = autoHideOn, fontSize = titleFontSize,
++                onClick = {
++                    percentPicker(dialogs, context.getString(R.string.tools_dots_faded_dialog), (0..90 step 10).toList(),
++                        0, 100, settings.fadedOpacity, fadedLabel) { put(KEY_FADED, it) }
++                }
++            )
++        }
++        Indent(level + 2) {
++            SettingsComposable.SettingsSelect(
++                title = stringResource(R.string.tools_dots_fade_title),
++                option = stringResource(if (settings.fadeStyle == FADE_INSTANT) R.string.tools_dots_fade_instant else R.string.tools_dots_fade_smooth),
++                description = stringResource(R.string.desc_tools_dots_fade),
++                enabled = autoHideOn, fontSize = titleFontSize,
++                onClick = { put(KEY_FADE, if (settings.fadeStyle == FADE_INSTANT) FADE_SMOOTH else FADE_INSTANT) }
++            )
++        }
++        Indent(level + 1) {
++            SettingsComposable.SettingsSelect(
++                title = stringResource(R.string.tools_dots_opacity_title),
++                option = "${settings.opacity}%",
++                description = stringResource(R.string.desc_tools_dots_opacity),
++                enabled = on, fontSize = titleFontSize,
++                onClick = {
++                    percentPicker(dialogs, context.getString(R.string.tools_dots_opacity_dialog), (10..100 step 10).toList(),
++                        1, 100, settings.opacity, { "$it%" }) { put(KEY_OPACITY, it) }
++                }
++            )
++        }
++        Indent(level + 1) {
++            SettingsComposable.SettingsSelect(
++                title = stringResource(R.string.tools_dots_style_title),
++                option = stringResource(if (settings.style == STYLE_PILL) R.string.tools_dots_style_pill else R.string.tools_dots_style_classic),
++                description = stringResource(R.string.desc_tools_dots_style),
++                enabled = on, fontSize = titleFontSize,
++                onClick = { put(KEY_STYLE, if (settings.style == STYLE_PILL) STYLE_CLASSIC else STYLE_PILL) }
++            )
++        }
++    }
++
++    /** Steps of 10 plus "Custom…" for any whole percent in [min]..[max], typed in. */
++    private fun percentPicker(
++        dialogs: ComposeDialogManager, title: String, presets: List<Int>, min: Int, max: Int,
++        current: Int, label: (Int) -> String, onPick: (Int) -> Unit
++    ) {
++        val context = dialogs.activity
++        val custom = -1
++        val options = presets + custom
++        val selected = presets.indexOf(current).let { if (it >= 0) it else options.lastIndex }
++        val customLabel = if (current in presets) context.getString(R.string.tools_dots_custom)
++            else context.getString(R.string.tools_dots_custom_value, current)
++        dialogs.showSheet {
++            SingleChoiceSheet(
++                title = title, options = options, selectedIndex = selected,
++                optionLabel = { if (it == custom) customLabel else label(it) },
++                nonSelectable = { it == custom },
++                onSelect = { option, _ ->
++                    if (option != custom) onPick(option)
++                    else {
++                        dialogs.dismissAll()
++                        Handler(Looper.getMainLooper()).post {
++                            dialogs.showInputDialog(context, "$title ($min-$max)", current.toString()) { text ->
++                                val value = text.trim().removeSuffix("%").trim().toIntOrNull()
++                                if (value != null && value in min..max) onPick(value)
++                                else Toast.makeText(context, context.getString(R.string.tools_dots_invalid, min, max), Toast.LENGTH_SHORT).show()
++                            }
++                        }
++                    }
++                },
++                onDismiss = { dialogs.dismissAll() }
++            )
++        }
++    }
++}
++
++/** [read] as Compose state, read again whenever a main-prefs value changes. */
++@Composable
++private fun <T> rememberToolsSetting(sp: android.content.SharedPreferences, read: () -> T): T {
++    val state = remember(sp) { androidx.compose.runtime.mutableStateOf(read()) }
++    androidx.compose.runtime.DisposableEffect(sp) {
++        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> state.value = read() }
++        sp.registerOnSharedPreferenceChangeListener(listener)
++        onDispose { sp.unregisterOnSharedPreferenceChangeListener(listener) }
++    }
++    return state.value
++}
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
 new file mode 100644
-index 0000000..0c67ae8
+index 0000000..ae24270
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
-@@ -0,0 +1,1138 @@
+@@ -0,0 +1,1118 @@
 +package com.github.gezimos.inkos.ui.tools
 +
 +// inkOS-Patcher: tools-list patch.
@@ -516,13 +838,14 @@ index 0000000..0c67ae8
 +        // In your order and pages; an uninstalled tool simply does not show.
 +        val pages = remember(byEntry, maxPerPage) { pagesOf(stored, maxPerPage, seed, { it.label }) { byEntry[it] } }
 +        var page by remember { mutableIntStateOf(0) }
++        val dots = remember { ToolsDots.read(activity) }
 +
 +        SheetTitle(stringResource(R.string.tools_list_title))
 +        if (stored.items.none { it is Entry }) Note(stringResource(R.string.tools_list_empty))
 +        PagedList(
 +            pages = pages, rowHeight = look.rowHeight, page = page, onPage = { page = it },
-+            // The page dots sit on the side away from the labels, like Home's page indicator.
-+            dotsAtStart = look.textAlign == TextAlign.End
++            // The page dots: Settings > Home > Tool Drawer > Page Dots (side, auto-hide, style, ...).
++            dots = dots, dotsAtStart = ToolsDots.atStart(dots, look.textAlign == TextAlign.End)
 +        ) { app ->
 +            Text(
 +                text = look.caps(app.label),
@@ -1147,7 +1470,7 @@ index 0000000..0c67ae8
 +     */
 +    @Composable
 +    private fun <T> PagedList(
-+        pages: List<List<T>>, rowHeight: Dp, page: Int, onPage: (Int) -> Unit, dotsAtStart: Boolean,
++        pages: List<List<T>>, rowHeight: Dp, page: Int, onPage: (Int) -> Unit, dots: ToolsDots.Settings, dotsAtStart: Boolean,
 +        row: @Composable (item: T) -> Unit
 +    ) {
 +        if (pages.isEmpty()) return
@@ -1177,7 +1500,7 @@ index 0000000..0c67ae8
 +                    )
 +                } else Modifier)
 +        ) {
-+            if (count > 1 && dotsAtStart) PageDots(count, current) { onPage((current + 1) % count) }
++            if (count > 1 && dotsAtStart) ToolsDots.Dots(dots, count, current) { onPage((current + 1) % count) }
 +            Column(modifier = Modifier.weight(1f)) {
 +                for (item in pages[current]) {
 +                    Box(modifier = Modifier.fillMaxWidth().height(rowHeight), contentAlignment = Alignment.CenterStart) {
@@ -1185,31 +1508,9 @@ index 0000000..0c67ae8
 +                    }
 +                }
 +            }
-+            if (count > 1 && !dotsAtStart) PageDots(count, current) { onPage((current + 1) % count) }
++            if (count > 1 && !dotsAtStart) ToolsDots.Dots(dots, count, current) { onPage((current + 1) % count) }
 +        }
 +        Spacer(Modifier.height(4.dp))
-+    }
-+
-+    /** Home-style page dots, small and dim. Past [MAX_DOTS] pages a faint "3/14" instead. */
-+    @Composable
-+    private fun PageDots(count: Int, current: Int, onNext: () -> Unit) {
-+        val color = Theme.colors.text
-+        Column(
-+            modifier = Modifier
-+                .width(28.dp)
-+                .fillMaxHeight()
-+                .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) { onNext() },
-+            verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
-+            horizontalAlignment = Alignment.CenterHorizontally
-+        ) {
-+            if (count <= MAX_DOTS) {
-+                repeat(count) { i ->
-+                    Box(Modifier.size(5.dp).background(color.copy(alpha = if (i == current) 0.75f else 0.2f), CircleShape))
-+                }
-+            } else {
-+                Text("${current + 1}/$count", style = SettingsTheme.typography.body, color = color.copy(alpha = 0.5f), maxLines = 1)
-+            }
-+        }
 +    }
 +
 +    @Composable
@@ -1261,6 +1562,7 @@ index 0000000..0c67ae8
 +                fontSize = titleFontSize, onClick = { PatcherLock.guard(dialogs) { arranging = true } }
 +            )
 +        }
++        ToolsDots.SettingsRows(dialogs, titleFontSize, level = 1)
 +        // Full screen: the tools and their pages (the same editor as Home's Arrange pages), then
 +        // every other app to add.
 +        if (arranging) {
@@ -1299,10 +1601,10 @@ index 0000000..0c67ae8
 +}
 diff --git a/app/src/main/res/values/strings_tools_list.xml b/app/src/main/res/values/strings_tools_list.xml
 new file mode 100644
-index 0000000..62a7738
+index 0000000..56b2942
 --- /dev/null
 +++ b/app/src/main/res/values/strings_tools_list.xml
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,60 @@
 +<?xml version="1.0" encoding="utf-8"?>
 +<!-- inkOS-Patcher: tools-list patch. Kept out of strings.xml so upstream edits never conflict.
 +     The trailing star marks buttons added by inkOS-Patcher; the action name in gesture pickers
@@ -1331,6 +1633,37 @@ index 0000000..62a7738
 +    <string name="desc_tools_list">Apps kept within reach, also while the App Drawer is off. Opens with the Tools gesture action or the quick menu (pinch)</string>
 +    <string name="tools_list_edit_row">Edit List ✦</string>
 +    <string name="desc_tools_list_edit">Pick your tools, their pages and each page\'s order (A–Z, Custom or Random)</string>
++
++    <!-- Settings > Home > Tool Drawer: the card's page dots, as Home's page indicator. -->
++    <string name="tools_dots_title">Page Dots ✦</string>
++    <string name="desc_tools_dots">Dots at the side of the Tools card showing the page. Hidden, their place still turns the page on a tap.</string>
++    <string name="tools_dots_side_title">Side ✦</string>
++    <string name="tools_dots_side_auto">Auto</string>
++    <string name="tools_dots_side_left">Left</string>
++    <string name="tools_dots_side_right">Right</string>
++    <string name="desc_tools_dots_side">Auto puts them on the side away from the tools.</string>
++    <string name="tools_dots_auto_hide_title">Auto-hide ✦</string>
++    <string name="tools_dots_off">Off</string>
++    <string name="tools_dots_seconds">%1$d s</string>
++    <string name="desc_tools_dots_auto_hide">Fade the dots this long after the card opens or turns a page.</string>
++    <string name="tools_dots_faded_title">Fades To ✦</string>
++    <string name="tools_dots_faded_nothing">Nothing</string>
++    <string name="tools_dots_faded_dialog">Tools Page Dots Fade To</string>
++    <string name="desc_tools_dots_faded">How visible the dots stay once faded.</string>
++    <string name="tools_dots_fade_title">Fade ✦</string>
++    <string name="tools_dots_fade_smooth">Smooth</string>
++    <string name="tools_dots_fade_instant">Instant</string>
++    <string name="desc_tools_dots_fade">Smooth fades; Instant switches in one frame (best on e-ink).</string>
++    <string name="tools_dots_opacity_title">Opacity ✦</string>
++    <string name="tools_dots_opacity_dialog">Tools Page Dots Opacity</string>
++    <string name="desc_tools_dots_opacity">How visible the dots are while shown.</string>
++    <string name="tools_dots_style_title">Style ✦</string>
++    <string name="tools_dots_style_classic">Classic</string>
++    <string name="tools_dots_style_pill">Pill</string>
++    <string name="desc_tools_dots_style">Classic dots, or the current page as a long pill on a soft backing.</string>
++    <string name="tools_dots_custom">Custom…</string>
++    <string name="tools_dots_custom_value">Custom (%1$d%%)</string>
++    <string name="tools_dots_invalid">Enter a whole number from %1$d to %2$d</string>
 +</resources>
 -- 
 2.43.0
