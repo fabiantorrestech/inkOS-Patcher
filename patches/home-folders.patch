@@ -1,4 +1,4 @@
-From d675f5a1de028ce72e124ae0847f479c92a6e1ce Mon Sep 17 00:00:00 2001
+From ae6a5e03395c732a8ded0a844dea7a420702ebe2 Mon Sep 17 00:00:00 2001
 From: inkOS Patcher <inkos-patcher@example.invalid>
 Date: Tue, 1 Dec 2026 19:49:07 +0000
 Subject: [PATCH] Home: folders in home slots, tap or hold-and-drag
@@ -35,7 +35,8 @@ Adds folders to Home: a home slot can hold a named list of apps.
   tap the dots, or, mid-drag, rest on the dots.
 - Tap outside, Back, the folder name, leaving Home or launching an app
   closes it. "Folder Fade ✦": Instant (default, e-ink) or Smooth (0.2 s).
-- The folder editor, one full-screen page: tap the name to rename it,
+- The folder editor, one full-screen page (clear of the status bar and a
+  camera cutout): tap the name to rename it,
   Order A-Z or Custom, the folder's apps on top (drag by the handle or
   use the arrows; untick to take one out) and every other app below
   (tick to add it at the end); Save or Cancel/Back. Opened by tapping a
@@ -70,9 +71,9 @@ Claude-Session: https://claude.ai/code/session_01AeXNKivUGUg3askUMGJmzf
  .../github/gezimos/inkos/ui/compose/AppsUI.kt |    3 +-
  .../github/gezimos/inkos/ui/compose/HomeUI.kt |   14 +-
  .../inkos/ui/folders/HomeFolderRows.kt        |  177 +++
- .../gezimos/inkos/ui/folders/HomeFolders.kt   | 1298 +++++++++++++++++
+ .../gezimos/inkos/ui/folders/HomeFolders.kt   | 1301 +++++++++++++++++
  .../main/res/values/strings_home_folders.xml  |   67 +
- 10 files changed, 1564 insertions(+), 6 deletions(-)
+ 10 files changed, 1567 insertions(+), 6 deletions(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/folders/HomeFolderRows.kt
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/folders/HomeFolders.kt
  create mode 100644 app/src/main/res/values/strings_home_folders.xml
@@ -404,10 +405,10 @@ index 0000000..f927750
 +}
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/folders/HomeFolders.kt b/app/src/main/java/com/github/gezimos/inkos/ui/folders/HomeFolders.kt
 new file mode 100644
-index 0000000..ea1f61c
+index 0000000..14dd134
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/folders/HomeFolders.kt
-@@ -0,0 +1,1298 @@
+@@ -0,0 +1,1301 @@
 +package com.github.gezimos.inkos.ui.folders
 +
 +// inkOS-Patcher: home-folders patch.
@@ -457,7 +458,9 @@ index 0000000..ea1f61c
 +import androidx.compose.foundation.background
 +import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
 +import androidx.compose.material.icons.rounded.CheckBox
-+import androidx.compose.foundation.layout.systemBarsPadding
++import androidx.compose.foundation.layout.WindowInsets
++import androidx.compose.foundation.layout.safeDrawing
++import androidx.compose.foundation.layout.windowInsetsPadding
 +import androidx.compose.foundation.lazy.items
 +import androidx.compose.foundation.lazy.LazyColumn
 +import androidx.compose.foundation.border
@@ -1502,7 +1505,8 @@ index 0000000..ea1f61c
 +                .fillMaxSize()
 +                .background(bg)
 +                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }
-+                .systemBarsPadding()
++                // Clear of the status bar (when shown), the navigation bar and a camera cutout.
++                .windowInsetsPadding(WindowInsets.safeDrawing)
 +                .padding(horizontal = 16.dp, vertical = 12.dp)
 +        ) {
 +            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
