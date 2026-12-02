@@ -24,6 +24,8 @@ Builds [inkOS](https://github.com/gezimos/inkOS) releases with ten extra patches
 
   Dividers can't pass each other or leave the list. **Save** applies the layout to Home and to the dashed lines in Edit Favorites. Changing "Number of home apps" or "Number of pages" afterwards goes back to the stock even split.
 
+  The editor keeps clear of the status bar (when shown) and a camera cutout.
+
   Also fixes dragging in Edit Favorites: a long drag (onto a page line, say) no longer makes the screen jump to another page when you let go, and the app lands where you drop it.
 
 - **App drawer toggle: turn the app drawer off.** A new switch, Settings → App Drawer → **Enable App Drawer ✦** (default On). When Off, everything that opens the drawer to browse apps does nothing: the "App Drawer" action on any gesture or shortcut, the Menu key and Backspace on Home, the "App Drawer" home shortcut, and the open-drawer intent. The **Search** action and typing on Home still open search (what it lists follows Show Apps below). Settings and the home-app, favorites and hidden-app pickers still work.

@@ -1,4 +1,4 @@
-From 0f95fd4e7d0b76a0c19629ba916bb46b4655dc4b Mon Sep 17 00:00:00 2001
+From 7b62b3ab6f1a0a847ae2c507a8b70d14b161d4b4 Mon Sep 17 00:00:00 2001
 From: inkOS Patcher <inkos-patcher@example.invalid>
 Date: Fri, 20 Nov 2026 20:36:08 +0000
 Subject: [PATCH] Home: custom page sizes with draggable dividers
@@ -13,6 +13,8 @@ divider per page break:
 - X removes a divider, "+ Add page" adds an empty last page, "Even
   split" restores the stock layout.
 - Save stores one size per page (e.g. "3,0,5") and the new page count.
+- The editor is full screen, edge to edge, with its content kept clear of
+  the status bar (when shown), the navigation bar and a camera cutout.
 
 Home and the Edit Favorites dashed lines follow the saved sizes while
 they still match "Number of home apps" and "Number of pages"; changing
@@ -39,11 +41,11 @@ Claude-Session: https://claude.ai/code/session_01AeXNKivUGUg3askUMGJmzf
  .../github/gezimos/inkos/ui/AppsFragment.kt   |   7 +-
  .../github/gezimos/inkos/ui/HomeFragment.kt   |   6 +-
  .../github/gezimos/inkos/ui/HomePageLayout.kt | 163 +++++++
- .../gezimos/inkos/ui/PageLayoutEditor.kt      | 410 ++++++++++++++++++
+ .../gezimos/inkos/ui/PageLayoutEditor.kt      | 416 ++++++++++++++++++
  .../github/gezimos/inkos/ui/compose/AppsUI.kt |  25 +-
  .../github/gezimos/inkos/ui/compose/HomeUI.kt |   4 +-
  .../main/res/values/strings_page_layout.xml   |  15 +
- 9 files changed, 614 insertions(+), 27 deletions(-)
+ 9 files changed, 620 insertions(+), 27 deletions(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/HomePageLayout.kt
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/PageLayoutEditor.kt
  create mode 100644 app/src/main/res/values/strings_page_layout.xml
@@ -310,14 +312,17 @@ index 0000000..e1b010a
 +}
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/PageLayoutEditor.kt b/app/src/main/java/com/github/gezimos/inkos/ui/PageLayoutEditor.kt
 new file mode 100644
-index 0000000..a841aed
+index 0000000..78f75af
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/PageLayoutEditor.kt
-@@ -0,0 +1,410 @@
+@@ -0,0 +1,416 @@
 +package com.github.gezimos.inkos.ui
 +
 +import android.content.Context
 +import androidx.compose.foundation.background
++import androidx.compose.foundation.layout.WindowInsets
++import androidx.compose.foundation.layout.safeDrawing
++import androidx.compose.foundation.layout.windowInsetsPadding
 +import androidx.compose.foundation.border
 +import androidx.compose.foundation.clickable
 +import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -474,11 +479,14 @@ index 0000000..a841aed
 +        if (scrollToEndRequest > 0) scrollState.animateScrollTo(scrollState.maxValue)
 +    }
 +
-+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
++    // Edge to edge, with the content kept clear of the status bar (when shown), the navigation
++    // bar and a camera cutout.
++    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
 +        Column(
 +            modifier = Modifier
 +                .fillMaxSize()
 +                .background(bg)
++                .windowInsetsPadding(WindowInsets.safeDrawing)
 +                .padding(horizontal = 16.dp, vertical = 12.dp)
 +        ) {
 +            Row(
