@@ -1,4 +1,4 @@
-From e41701d494c8ece10752ecc02d5568ce4bf29579 Mon Sep 17 00:00:00 2001
+From 4969e1771322eb0d40f09f71a6b5fc706d990207 Mon Sep 17 00:00:00 2001
 From: inkOS Patcher <inkos-patcher@example.invalid>
 Date: Mon, 30 Nov 2026 19:10:10 +0000
 Subject: [PATCH] Tools: a short list of set-aside apps on a gesture or the
@@ -56,6 +56,8 @@ calendar, clock, ...) without a Home slot and without the app drawer.
   Right), Auto-hide (Off, 1-10 s after the card opens or turns a page)
   with Fades To and Fade (Smooth / Instant), Opacity and Style (Classic
   / Pill). A copy of that patch's look with its own TOOLS_DOTS_* keys.
+- "Page Arrows ✦" (default On): ▲ / ▼ buttons on the right of the card
+  for the page before / after, one tap, no animation (e-ink).
 - Set up in its own "Tool Drawer ✦" section of Settings > Home, right
   after Home Apps: "Tools ✦" (opens the card), with
   "Edit List ✦" indented under it, behind PatcherLock.guard, so while
@@ -78,10 +80,10 @@ Claude-Session: https://claude.ai/code/session_01AeXNKivUGUg3askUMGJmzf
  .../gezimos/inkos/ui/SettingsFragment.kt      |    1 +
  .../gezimos/inkos/ui/compose/GestureHelper.kt |    1 +
  .../github/gezimos/inkos/ui/compose/HomeUI.kt |    1 +
- .../gezimos/inkos/ui/tools/ToolsDots.kt       |  309 +++++
- .../gezimos/inkos/ui/tools/ToolsList.kt       | 1118 +++++++++++++++++
- .../main/res/values/strings_tools_list.xml    |   60 +
- 7 files changed, 1496 insertions(+), 2 deletions(-)
+ .../gezimos/inkos/ui/tools/ToolsDots.kt       |  322 +++++
+ .../gezimos/inkos/ui/tools/ToolsList.kt       | 1129 +++++++++++++++++
+ .../main/res/values/strings_tools_list.xml    |   62 +
+ 7 files changed, 1522 insertions(+), 2 deletions(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsDots.kt
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
  create mode 100644 app/src/main/res/values/strings_tools_list.xml
@@ -162,10 +164,10 @@ index c82a0ba..0c15472 100644
              title = stringResource(R.string.inkos_settings),
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsDots.kt b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsDots.kt
 new file mode 100644
-index 0000000..cf92f0b
+index 0000000..5a3fbbf
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsDots.kt
-@@ -0,0 +1,309 @@
+@@ -0,0 +1,322 @@
 +package com.github.gezimos.inkos.ui.tools
 +
 +// inkOS-Patcher: tools-list patch. The Tools card's page dots, with the same options as Home's
@@ -179,6 +181,7 @@ index 0000000..cf92f0b
 +//   - Opacity: 10-100%, or a custom percent.
 +//   - Style: Classic (small dim dots) or Pill (the current page drawn as a long pill, on a
 +//     translucent backing, like android_shortcut_hub).
++// Also "Page Arrows ✦": ▲ / ▼ buttons on the right of the card for the page before / after.
 +// A copy of that patch's look on purpose, with its own keys: the two patches stay independent.
 +
 +import android.content.Context
@@ -230,6 +233,7 @@ index 0000000..cf92f0b
 +    const val KEY_FADE = "TOOLS_DOTS_FADE_STYLE"
 +    const val KEY_OPACITY = "TOOLS_DOTS_OPACITY"
 +    const val KEY_STYLE = "TOOLS_DOTS_STYLE"
++    const val KEY_ARROWS = "TOOLS_PAGE_ARROWS"
 +
 +    const val SIDE_AUTO = 0
 +    const val SIDE_LEFT = 1
@@ -245,7 +249,9 @@ index 0000000..cf92f0b
 +
 +    class Settings(
 +        val show: Boolean, val side: Int, val autoHideSeconds: Int, val fadedOpacity: Int,
-+        val fadeStyle: Int, val opacity: Int, val style: Int
++        val fadeStyle: Int, val opacity: Int, val style: Int,
++        /** ▲ / ▼ page buttons on the right of the card. */
++        val arrows: Boolean
 +    )
 +
 +    fun read(context: Context): Settings {
@@ -258,7 +264,8 @@ index 0000000..cf92f0b
 +            fadedOpacity = int(KEY_FADED, 0).coerceIn(0, 100),
 +            fadeStyle = int(KEY_FADE, FADE_SMOOTH),
 +            opacity = int(KEY_OPACITY, 100).coerceIn(1, 100),
-+            style = int(KEY_STYLE, STYLE_CLASSIC)
++            style = int(KEY_STYLE, STYLE_CLASSIC),
++            arrows = try { sp.getBoolean(KEY_ARROWS, true) } catch (_: Exception) { true }
 +        )
 +    }
 +
@@ -427,6 +434,14 @@ index 0000000..cf92f0b
 +                onClick = { put(KEY_STYLE, if (settings.style == STYLE_PILL) STYLE_CLASSIC else STYLE_PILL) }
 +            )
 +        }
++        Indent(level) {
++            SettingsComposable.SettingsSwitch(
++                text = stringResource(R.string.tools_arrows_title), fontSize = titleFontSize,
++                description = stringResource(R.string.desc_tools_arrows),
++                defaultState = settings.arrows,
++                onCheckedChange = { sp.edit { putBoolean(KEY_ARROWS, it) } }
++            )
++        }
 +    }
 +
 +    /** Steps of 10 plus "Custom…" for any whole percent in [min]..[max], typed in. */
@@ -477,10 +492,10 @@ index 0000000..cf92f0b
 +}
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
 new file mode 100644
-index 0000000..ae24270
+index 0000000..08965f0
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
-@@ -0,0 +1,1118 @@
+@@ -0,0 +1,1129 @@
 +package com.github.gezimos.inkos.ui.tools
 +
 +// inkOS-Patcher: tools-list patch.
@@ -1478,8 +1493,8 @@ index 0000000..ae24270
 +        val current = page.coerceIn(0, count - 1)
 +        val latestCurrent by rememberUpdatedState(current)
 +        val latestOnPage by rememberUpdatedState(onPage)
-+        // An all-empty set of pages still gets one row, so the dots have somewhere to be.
-+        val rows = pages.maxOf { it.size }.coerceAtLeast(if (count > 1) 1 else 0)
++        // An all-empty set of pages still gets rows, so the dots and arrows have somewhere to be.
++        val rows = pages.maxOf { it.size }.coerceAtLeast(if (count > 1) (if (dots.arrows) 2 else 1) else 0)
 +        var dragged by remember { mutableFloatStateOf(0f) }
 +        Row(
 +            modifier = Modifier
@@ -1509,6 +1524,17 @@ index 0000000..ae24270
 +                }
 +            }
 +            if (count > 1 && !dotsAtStart) ToolsDots.Dots(dots, count, current) { onPage((current + 1) % count) }
++            // Page Arrows: tap ▲ / ▼ for the page before / after, no animation (e-ink). On the
++            // right, outermost; dimmed at the first / last page.
++            if (count > 1 && dots.arrows) {
++                Column(
++                    modifier = Modifier.fillMaxHeight().padding(start = 4.dp),
++                    verticalArrangement = Arrangement.SpaceBetween
++                ) {
++                    RailButton(Icons.Rounded.KeyboardArrowUp, current > 0) { onPage(current - 1) }
++                    RailButton(Icons.Rounded.KeyboardArrowDown, current < count - 1) { onPage(current + 1) }
++                }
++            }
 +        }
 +        Spacer(Modifier.height(4.dp))
 +    }
@@ -1601,10 +1627,10 @@ index 0000000..ae24270
 +}
 diff --git a/app/src/main/res/values/strings_tools_list.xml b/app/src/main/res/values/strings_tools_list.xml
 new file mode 100644
-index 0000000..56b2942
+index 0000000..27f8033
 --- /dev/null
 +++ b/app/src/main/res/values/strings_tools_list.xml
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,62 @@
 +<?xml version="1.0" encoding="utf-8"?>
 +<!-- inkOS-Patcher: tools-list patch. Kept out of strings.xml so upstream edits never conflict.
 +     The trailing star marks buttons added by inkOS-Patcher; the action name in gesture pickers
@@ -1661,6 +1687,8 @@ index 0000000..56b2942
 +    <string name="tools_dots_style_classic">Classic</string>
 +    <string name="tools_dots_style_pill">Pill</string>
 +    <string name="desc_tools_dots_style">Classic dots, or the current page as a long pill on a soft backing.</string>
++    <string name="tools_arrows_title">Page Arrows ✦</string>
++    <string name="desc_tools_arrows">▲ and ▼ buttons on the right of the Tools card: one tap for the page before or after, no animation (e-ink).</string>
 +    <string name="tools_dots_custom">Custom…</string>
 +    <string name="tools_dots_custom_value">Custom (%1$d%%)</string>
 +    <string name="tools_dots_invalid">Enter a whole number from %1$d to %2$d</string>

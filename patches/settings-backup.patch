@@ -1,4 +1,4 @@
-From 838edb85f0f500155b9502babfb06d2bdf881c23 Mon Sep 17 00:00:00 2001
+From dab95b8925fed57091b33ad1372477e3be425280 Mon Sep 17 00:00:00 2001
 From: inkOS Patcher <inkos-patcher@example.invalid>
 Date: Fri, 20 Nov 2026 20:44:34 +0000
 Subject: [PATCH] Backup: keep patcher settings in a vanilla-safe section
@@ -29,17 +29,17 @@ it replaces the current profiles.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01AeXNKn1J4RMNctKNJG3DJC
 ---
- .../gezimos/inkos/data/PatcherBackup.kt       | 239 ++++++++++++++++++
+ .../gezimos/inkos/data/PatcherBackup.kt       | 240 ++++++++++++++++++
  .../com/github/gezimos/inkos/data/Prefs.kt    |   5 +-
- 2 files changed, 243 insertions(+), 1 deletion(-)
+ 2 files changed, 244 insertions(+), 1 deletion(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/data/PatcherBackup.kt
 
 diff --git a/app/src/main/java/com/github/gezimos/inkos/data/PatcherBackup.kt b/app/src/main/java/com/github/gezimos/inkos/data/PatcherBackup.kt
 new file mode 100644
-index 0000000..d9bca04
+index 0000000..d1d796a
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/data/PatcherBackup.kt
-@@ -0,0 +1,239 @@
+@@ -0,0 +1,240 @@
 +package com.github.gezimos.inkos.data
 +
 +import android.content.Context
@@ -106,6 +106,7 @@ index 0000000..d9bca04
 +        "TOOLS_DOTS_FADE_STYLE" to Type.INT,
 +        "TOOLS_DOTS_OPACITY" to Type.INT,
 +        "TOOLS_DOTS_STYLE" to Type.INT,
++        "TOOLS_PAGE_ARROWS" to Type.BOOLEAN,
 +        "HOME_FOLDERS" to Type.STRING,                   // home-folders
 +        "HOME_FOLDER_MARKER" to Type.INT,
 +        "HOME_FOLDER_INDENT" to Type.INT,
@@ -145,7 +146,7 @@ index 0000000..d9bca04
 +        "HOME_FOLDER_MARKER", "HOME_FOLDER_INDENT", "HOME_FOLDER_BACKDROP",
 +        "HOME_FOLDER_BACKDROP_AMOUNT", "HOME_FOLDER_BLUR", "HOME_FOLDER_FADE",
 +        "TOOLS_DOTS_SHOW", "TOOLS_DOTS_SIDE", "TOOLS_DOTS_AUTO_HIDE", "TOOLS_DOTS_FADED_OPACITY",
-+        "TOOLS_DOTS_FADE_STYLE", "TOOLS_DOTS_OPACITY", "TOOLS_DOTS_STYLE",
++        "TOOLS_DOTS_FADE_STYLE", "TOOLS_DOTS_OPACITY", "TOOLS_DOTS_STYLE", "TOOLS_PAGE_ARROWS",
 +        HOME_PAGE_SIZES
 +    )
 +
