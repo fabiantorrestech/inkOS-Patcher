@@ -1,4 +1,4 @@
-From 5683a24e9fe472db591d33bd43c73e1ed62a934e Mon Sep 17 00:00:00 2001
+From 60692ce5a87c1b3d9505097fb6e71ffbf864427e Mon Sep 17 00:00:00 2001
 From: inkOS Patcher <inkos-patcher@example.invalid>
 Date: Mon, 30 Nov 2026 19:10:10 +0000
 Subject: [PATCH] Tools: a short list of set-aside apps on a gesture or the
@@ -29,11 +29,15 @@ calendar, clock, ...) without a Home slot and without the app drawer.
 - "Edit List ✦" is one full-screen page for everything about the tools,
   clear of the status bar and a camera cutout. On top, the tools and
   their pages with the same editor as Home's Arrange pages (page-layout
-  patch): a draggable divider per page (arrows and ✕ too), "+ Add page",
+  patch): a divider per page, moved with its arrows (not by dragging its
+  row, which moved pages by mistake while scrolling), ✕, "+ Add page",
   "Even split", Cancel / Save; here the tools move as well (grab handle
-  or arrows) and untick to leave the list. Under a line, every other app
-  A-Z (real launcher apps of any Android user; not shortcuts or inkOS's
-  own screens): tick one and it joins the end of the tools at once.
+  or arrows) and untick to drop into "Unchecked apps" under a line,
+  every other app A-Z (real launcher apps of any Android user; not
+  shortcuts or inkOS's own screens), where a tick moves one back to the
+  end of the tools at once. Nothing is kept until Save. An e-ink rail on
+  the right: ⇈ back to the checked tools, ▲ / ▼ a screen up or down, no
+  scroll animation.
 - Every page has its own order, shown on its divider (the Page 1 line
   for the first page); a tap goes on to the next: A-Z (the default),
   Custom, or Random (a new order each time the card opens, only among
@@ -69,9 +73,9 @@ Claude-Session: https://claude.ai/code/session_01AeXNKivUGUg3askUMGJmzf
  .../gezimos/inkos/ui/SettingsFragment.kt      |    1 +
  .../gezimos/inkos/ui/compose/GestureHelper.kt |    1 +
  .../github/gezimos/inkos/ui/compose/HomeUI.kt |    1 +
- .../gezimos/inkos/ui/tools/ToolsList.kt       | 1107 +++++++++++++++++
- .../main/res/values/strings_tools_list.xml    |   28 +
- 6 files changed, 1144 insertions(+), 2 deletions(-)
+ .../gezimos/inkos/ui/tools/ToolsList.kt       | 1138 +++++++++++++++++
+ .../main/res/values/strings_tools_list.xml    |   29 +
+ 6 files changed, 1176 insertions(+), 2 deletions(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
  create mode 100644 app/src/main/res/values/strings_tools_list.xml
 
@@ -151,10 +155,10 @@ index c82a0ba..0c15472 100644
              title = stringResource(R.string.inkos_settings),
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
 new file mode 100644
-index 0000000..9321b63
+index 0000000..0c67ae8
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
-@@ -0,0 +1,1107 @@
+@@ -0,0 +1,1138 @@
 +package com.github.gezimos.inkos.ui.tools
 +
 +// inkOS-Patcher: tools-list patch.
@@ -194,6 +198,9 @@ index 0000000..9321b63
 +import androidx.activity.ComponentActivity
 +import androidx.activity.compose.BackHandler
 +import androidx.compose.foundation.background
++import kotlinx.coroutines.launch
++import androidx.compose.runtime.rememberCoroutineScope
++import androidx.compose.material.icons.rounded.KeyboardDoubleArrowUp
 +import androidx.compose.ui.layout.positionInParent
 +import androidx.compose.ui.layout.onSizeChanged
 +import androidx.compose.ui.layout.onGloballyPositioned
@@ -563,6 +570,7 @@ index 0000000..9321b63
 +        var dragIndex by remember { mutableStateOf<Int?>(null) }
 +        var dragOffset by remember { mutableFloatStateOf(0f) }
 +        var scrollToToolsEndRequest by remember { mutableIntStateOf(0) }
++        val scope = rememberCoroutineScope()
 +        // Where the "Add tools" line sits in the scrolled content, and how tall the view is: "+ Add
 +        // page" scrolls so the end of the tools (where the new page goes) is in sight.
 +        var addLineTop by remember { mutableFloatStateOf(0f) }
@@ -710,13 +718,15 @@ index 0000000..9321b63
 +                    modifier = Modifier.padding(vertical = 8.dp)
 +                )
 +
++                Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
 +                Column(
 +                    modifier = Modifier
 +                        .weight(1f)
-+                        .fillMaxWidth()
++                        .fillMaxHeight()
 +                        .onSizeChanged { viewportHeight = it.height }
 +                        .verticalScroll(scrollState)
 +                ) {
++                    SectionTitle(stringResource(R.string.tools_list_checked_title, rows.count { it.item is Entry }))
 +                    PageLine(
 +                        text = stringResource(R.string.tools_list_page, 1), height = rowHeight,
 +                        order = firstOrder, onOrder = { setOrder(0, firstOrder.next()); tick() }
@@ -755,9 +765,7 @@ index 0000000..9321b63
 +                                val order = (item as PageBreak).order
 +                                DividerRow(
 +                                    text = stringResource(R.string.tools_list_page, pageOfDivider[i]),
-+                                    height = rowHeight, offsetY = offset, dragging = dragging,
-+                                    canUp = i > 0, canDown = i < rows.lastIndex, order = order,
-+                                    onDragStart = onDragStart, onDrag = onDrag, onDragEnd = onDragEnd,
++                                    height = rowHeight, canUp = i > 0, canDown = i < rows.lastIndex, order = order,
 +                                    onUp = { moveTo(i, i - 1) }, onDown = { moveTo(i, i + 1) },
 +                                    onOrder = {
 +                                        if (i in rows.indices) {
@@ -789,7 +797,7 @@ index 0000000..9321b63
 +                            .background(textColor.copy(alpha = 0.4f))
 +                    )
 +                    Text(
-+                        text = stringResource(R.string.tools_list_add_title),
++                        text = stringResource(R.string.tools_list_add_title, apps.count { it.first !in inList }),
 +                        style = SettingsTheme.typography.body, color = textColor.copy(alpha = 0.6f),
 +                        modifier = Modifier.padding(vertical = 6.dp)
 +                    )
@@ -807,6 +815,26 @@ index 0000000..9321b63
 +                            }
 +                        }
 +                    }
++                }
++                // E-ink friendly scrolling: tap to jump, no scroll animation. ⇈ goes back to the
++                // checked tools at the top; ▲ / ▼ move one screen (less a row, so you keep your place).
++                val step = (viewportHeight - rowPx).toInt().coerceAtLeast(rowPx.toInt())
++                Column(
++                    modifier = Modifier.fillMaxHeight().padding(start = 4.dp),
++                    verticalArrangement = Arrangement.SpaceBetween
++                ) {
++                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
++                        RailButton(Icons.Rounded.KeyboardDoubleArrowUp, scrollState.value > 0) {
++                            scope.launch { scrollState.scrollTo(0) }
++                        }
++                        RailButton(Icons.Rounded.KeyboardArrowUp, scrollState.value > 0) {
++                            scope.launch { scrollState.scrollTo((scrollState.value - step).coerceAtLeast(0)) }
++                        }
++                    }
++                    RailButton(Icons.Rounded.KeyboardArrowDown, scrollState.value < scrollState.maxValue) {
++                        scope.launch { scrollState.scrollTo((scrollState.value + step).coerceAtMost(scrollState.maxValue)) }
++                    }
++                }
 +                }
 +
 +                Row(
@@ -959,33 +987,21 @@ index 0000000..9321b63
 +            }
 +        }
 +
-+    /** A page divider: drag the row anywhere, or use its arrows; ✕ removes it. */
++    /** A page divider: move it with its arrows; ✕ removes it. */
 +    @Composable
 +    private fun DividerRow(
-+        text: String, height: Dp, offsetY: Float, dragging: Boolean, canUp: Boolean, canDown: Boolean,
-+        order: PageOrder,
-+        onDragStart: () -> Unit, onDrag: (Float) -> Unit, onDragEnd: () -> Unit,
++        text: String, height: Dp, canUp: Boolean, canDown: Boolean, order: PageOrder,
 +        onUp: () -> Unit, onDown: () -> Unit, onOrder: () -> Unit, onRemove: () -> Unit
 +    ) {
-+        val textColor = Theme.colors.text
-+        val bg = Theme.colors.background
-+        val fg = if (dragging) bg else textColor
-+        val start by rememberUpdatedState(onDragStart)
-+        val drag by rememberUpdatedState(onDrag)
-+        val end by rememberUpdatedState(onDragEnd)
++        val fg = Theme.colors.text
++        // Not draggable: a drag that started on a divider while scrolling moved pages by mistake.
 +        Row(
 +            modifier = Modifier
-+                .zIndex(if (dragging) 1f else 0f)
-+                .graphicsLayer { translationY = offsetY }
 +                .fillMaxWidth()
 +                .height(height)
-+                .background(if (dragging) textColor else bg, RoundedCornerShape(8.dp))
-+                .rowDrag({ start() }, { drag(it) }, { end() })
 +                .padding(horizontal = 4.dp),
 +            verticalAlignment = Alignment.CenterVertically
 +        ) {
-+            Icon(imageVector = Icons.Rounded.DragHandle, contentDescription = null, tint = fg)
-+            Spacer(Modifier.size(8.dp))
 +            Text(text = text, style = SettingsTheme.typography.item, color = fg, maxLines = 1)
 +            Spacer(Modifier.size(8.dp))
 +            Box(Modifier.weight(1f).height(2.dp).background(fg))
@@ -1037,6 +1053,25 @@ index 0000000..9321b63
 +            SmallIcon(Icons.Rounded.KeyboardArrowDown, fg, canDown, onDown)
 +            SmallIcon(Icons.Rounded.CheckBox, fg, true, onRemove)
 +        }
++    }
++
++    @Composable
++    private fun SectionTitle(text: String) {
++        Text(text = text, style = SettingsTheme.typography.body, color = Theme.colors.text.copy(alpha = 0.6f),
++            modifier = Modifier.padding(vertical = 6.dp))
++    }
++
++    /** A big outlined button of the scroll rail. */
++    @Composable
++    private fun RailButton(icon: ImageVector, enabled: Boolean, onClick: () -> Unit) {
++        val color = Theme.colors.text.copy(alpha = if (enabled) 1f else 0.3f)
++        Box(
++            modifier = Modifier
++                .size(44.dp)
++                .border(1.dp, color, RoundedCornerShape(8.dp))
++                .clickable(enabled = enabled, indication = null, interactionSource = remember { MutableInteractionSource() }) { onClick() },
++            contentAlignment = Alignment.Center
++        ) { Icon(imageVector = icon, contentDescription = null, tint = color) }
 +    }
 +
 +    /** An app that is not a tool: tap (anywhere on the row) to add it. */
@@ -1264,10 +1299,10 @@ index 0000000..9321b63
 +}
 diff --git a/app/src/main/res/values/strings_tools_list.xml b/app/src/main/res/values/strings_tools_list.xml
 new file mode 100644
-index 0000000..2720515
+index 0000000..62a7738
 --- /dev/null
 +++ b/app/src/main/res/values/strings_tools_list.xml
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,29 @@
 +<?xml version="1.0" encoding="utf-8"?>
 +<!-- inkOS-Patcher: tools-list patch. Kept out of strings.xml so upstream edits never conflict.
 +     The trailing star marks buttons added by inkOS-Patcher; the action name in gesture pickers
@@ -1278,8 +1313,9 @@ index 0000000..2720515
 +    <string name="tools_list_quick_menu">Tools ✦</string>
 +    <string name="tools_list_empty">No tools yet. Add them in Settings, Home, Tool Drawer.</string>
 +    <string name="tools_list_arrange_title">Edit tools</string>
-+    <string name="tools_list_add_title">Add tools</string>
-+    <string name="tools_list_arrange_hint">Your tools are on top: untick one to take it out, tick an app under the line to add it. The Tools card fits %1$d tools a page: a dashed “card full” line shows where a longer page goes on to the next. Drag a divider to move tools between pages, or tap its arrows. Drag a tool by its handle to reorder it: its page then turns Custom. Tap a page\'s order to change it: A–Z, Custom, or Random (new each time Tools opens).</string>
++    <string name="tools_list_add_title">Unchecked apps (%1$d)</string>
++    <string name="tools_list_checked_title">Checked tools (%1$d)</string>
++    <string name="tools_list_arrange_hint">Your checked tools are on top, unchecked apps under the line: tick or untick to move one across. Nothing is kept until Save. ⇈ jumps back to the top, ▲ ▼ move a screen. The Tools card fits %1$d tools a page: a dashed “card full” line shows where a longer page goes on to the next. Move a page divider with its arrows. Drag a tool by its handle to reorder it: its page then turns Custom. Tap a page\'s order to change it: A–Z, Custom, or Random (new each time Tools opens).</string>
 +    <string name="tools_list_page">Page %1$d</string>
 +    <string name="tools_list_cut">Card full · next page</string>
 +    <string name="tools_list_empty_page">Empty page</string>
