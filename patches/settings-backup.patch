@@ -1,5 +1,5 @@
-From dab95b8925fed57091b33ad1372477e3be425280 Mon Sep 17 00:00:00 2001
-From: inkOS Patcher <inkos-patcher@example.invalid>
+From fe6aa772803008ab0c01c3529c76315be4b27817 Mon Sep 17 00:00:00 2001
+From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
 Date: Fri, 20 Nov 2026 20:44:34 +0000
 Subject: [PATCH] Backup: keep patcher settings in a vanilla-safe section
  (inkOS-Patcher)
@@ -26,24 +26,32 @@ backups also carry the launcher-profiles prefs file under
 "profiles" (by file name, no compile link); restoring a backup that has
 it replaces the current profiles.
 
+Folders (home-folders) unpack for vanilla: in a full backup a folder
+slot holds the folder's first app (A-Z folders sorted by app label) and
+its other apps fill the empty slots after it, in order, as many as fit.
+The real slot values (APP_NAME_n, APP_PACKAGE_n, APP_ACTIVITY_n,
+APP_USER_n, APP_SHORTCUT_ID_n) go under "overrides", so the patched
+importer restores the folders exactly. HOME_FOLDERS is read as text.
+
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01AeXNKn1J4RMNctKNJG3DJC
+Claude-Session: https://claude.ai/code/session_01AeXNKivUGUg3askUMGJmzf
 ---
- .../gezimos/inkos/data/PatcherBackup.kt       | 240 ++++++++++++++++++
+ .../gezimos/inkos/data/PatcherBackup.kt       | 352 ++++++++++++++++++
  .../com/github/gezimos/inkos/data/Prefs.kt    |   5 +-
- 2 files changed, 244 insertions(+), 1 deletion(-)
+ 2 files changed, 356 insertions(+), 1 deletion(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/data/PatcherBackup.kt
 
 diff --git a/app/src/main/java/com/github/gezimos/inkos/data/PatcherBackup.kt b/app/src/main/java/com/github/gezimos/inkos/data/PatcherBackup.kt
 new file mode 100644
-index 0000000..d1d796a
+index 0000000..2b324ee
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/data/PatcherBackup.kt
-@@ -0,0 +1,240 @@
+@@ -0,0 +1,352 @@
 +package com.github.gezimos.inkos.data
 +
 +import android.content.Context
 +import android.content.SharedPreferences
++import android.os.UserManager
 +import org.json.JSONObject
 +
 +/**
@@ -67,6 +75,12 @@ index 0000000..d1d796a
 + * the top level and the real value under "overrides". Today that is only HOME_PAGES_NUM:
 + * a custom page layout (page-layout patch) can have empty pages, so vanilla gets the number
 + * of non-empty pages instead and shows the same apps, in the same order, split evenly.
++ *
++ * Home folders (home-folders patch) are home slots vanilla only sees as labels. In a full
++ * backup each folder slot holds the folder's first app instead, and its other apps fill the
++ * empty slots after it, in order, as many as fit; the real slots go under "overrides"
++ * (APP_NAME_3, APP_PACKAGE_3, ...), so the patched importer brings the folders back.
++ * HOME_FOLDERS is read as plain text, so this patch needs no other patch to build.
 + *
 + * The patched importer runs vanilla's import first, then restores this section. Older
 + * patched backups (patcher keys at the top level) still import as before.
@@ -153,6 +167,11 @@ index 0000000..d1d796a
 +    /** Vanilla keys that may carry a patched-only value in "overrides", with their type. */
 +    private val OVERRIDE_KEYS: Map<String, Type> = mapOf(HOME_PAGES_NUM to Type.INT)
 +
++    /** Home slot keys (stock Prefs.storeApp), also allowed in "overrides" (folder unpacking). */
++    private val SLOT_KEY = Regex("APP_(NAME|PACKAGE|ACTIVITY|USER|SHORTCUT_ID)_\\d+")
++    private const val FOLDER_PKG = "com.inkos.separator.folder"
++    private const val HOME_FOLDERS = "HOME_FOLDERS"
++
 +    // ---------------------------------------------------------------- export
 +
 +    /** Full backup: moves patcher keys from [all] into the section, adds vanilla fallbacks and the launcher profiles. */
@@ -160,6 +179,13 @@ index 0000000..d1d796a
 +        try {
 +            DROP_KEYS.forEach { all.remove(it) }
 +            var section = buildSection(source = all, keys = PATCHER_KEYS.keys, target = all)
++            val slots = unpackFolders(all, context)
++            if (slots.isNotEmpty()) {
++                section = (section ?: emptySection()).toMutableMap().also {
++                    @Suppress("UNCHECKED_CAST")
++                    it["overrides"] = ((it["overrides"] as? Map<String, Any?>) ?: emptyMap()) + slots
++                }
++            }
 +            PATCHER_KEYS.keys.forEach { all.remove(it) }
 +            val profiles = profilesToMap(context)
 +            if (profiles != null) {
@@ -231,6 +257,93 @@ index 0000000..d1d796a
 +        return pages
 +    }
 +
++    /** One app of a folder, as HOME_FOLDERS stores it ("package|activity|user serial"). */
++    data class FolderApp(val packageName: String, val activityClass: String, val userSerial: Long)
++
++    /** HOME_FOLDERS text to folder id → apps, in each folder's order (A-Z folders by [label]). */
++    fun parseFolders(raw: String?, label: (FolderApp) -> String): Map<String, List<FolderApp>> {
++        val out = LinkedHashMap<String, List<FolderApp>>()
++        var id: String? = null
++        var alpha = true
++        val apps = ArrayList<FolderApp>()
++        fun close() {
++            val key = id ?: return
++            val list = apps.distinct()
++            out[key] = if (alpha) list.sortedBy { label(it).lowercase() } else list
++            apps.clear()
++        }
++        for (rawLine in (raw ?: "").lines()) {
++            val line = rawLine.trim()
++            if (line.startsWith("#folder ")) {
++                close()
++                val parts = line.removePrefix("#folder ").split(' ', limit = 3)
++                id = parts.getOrNull(0)?.takeIf { it.isNotBlank() }
++                alpha = parts.getOrNull(1) != "custom"
++            } else if (id != null) {
++                val parts = line.split('|')
++                if (parts.size == 3 && parts[0].isNotEmpty()) {
++                    parts[2].toLongOrNull()?.let { apps.add(FolderApp(parts[0], parts[1], it)) }
++                }
++            }
++        }
++        close()
++        return out
++    }
++
++    /**
++     * Where each folder's apps go for vanilla: [slots] is each home slot's package (empty =
++     * free, [FOLDER_PKG] + id = a folder). A folder slot takes its first app, the rest fill
++     * the free slots after it in order, as many as fit. Returns slot index → app.
++     */
++    fun unpackPlan(slots: List<Pair<String, String>>, folders: Map<String, List<FolderApp>>): Map<Int, FolderApp> {
++        val out = LinkedHashMap<Int, FolderApp>()
++        val pending = ArrayDeque<FolderApp>()
++        slots.forEachIndexed { i, (pkg, activity) ->
++            when {
++                pkg == FOLDER_PKG -> {
++                    val apps = folders[activity].orEmpty()
++                    if (apps.isNotEmpty()) {
++                        out[i] = apps[0]
++                        pending.addAll(apps.drop(1))
++                    }
++                }
++                pkg.isEmpty() && pending.isNotEmpty() -> out[i] = pending.removeFirst()
++            }
++        }
++        return out
++    }
++
++    /**
++     * Rewrites folder slots in [all] (a full backup's flat prefs) for vanilla and returns the
++     * original slot values for "overrides". Empty when there are no folders on Home.
++     */
++    private fun unpackFolders(all: MutableMap<String, Any?>, context: Context): Map<String, Any?> {
++        val count = (all[HOME_APPS_NUM] as? Number)?.toInt() ?: return emptyMap()
++        val slots = (0 until count).map { (all["APP_PACKAGE_$it"] as? String).orEmpty() to (all["APP_ACTIVITY_$it"] as? String).orEmpty() }
++        if (slots.none { it.first == FOLDER_PKG }) return emptyMap()
++        val pm = context.packageManager
++        val users = context.getSystemService(Context.USER_SERVICE) as? UserManager
++        val labels = HashMap<String, String>()
++        fun label(app: FolderApp): String = labels.getOrPut(app.packageName) {
++            try { pm.getApplicationLabel(pm.getApplicationInfo(app.packageName, 0)).toString() } catch (_: Exception) { app.packageName }
++        }
++        val plan = unpackPlan(slots, parseFolders(all[HOME_FOLDERS] as? String, ::label))
++        val original = LinkedHashMap<String, Any?>()
++        for ((i, app) in plan) {
++            val user = try { users?.getUserForSerialNumber(app.userSerial)?.toString() } catch (_: Exception) { null }
++                ?: android.os.Process.myUserHandle().toString()
++            for (key in listOf("APP_NAME_$i", "APP_PACKAGE_$i", "APP_ACTIVITY_$i", "APP_USER_$i", "APP_SHORTCUT_ID_$i")) {
++                original[key] = all[key] ?: ""
++            }
++            all["APP_NAME_$i"] = label(app)
++            all["APP_PACKAGE_$i"] = app.packageName
++            all["APP_ACTIVITY_$i"] = app.activityClass
++            all["APP_USER_$i"] = user
++            all.remove("APP_SHORTCUT_ID_$i")
++        }
++        return original
++    }
++
 +    private fun parseSizes(raw: String?): List<Int>? {
 +        if (raw.isNullOrBlank()) return null
 +        return raw.split(',').map { it.trim().toIntOrNull() ?: return null }
@@ -265,6 +378,12 @@ index 0000000..d1d796a
 +            }
 +            section.optJSONObject("overrides")?.let { values ->
 +                for (key in values.keys()) {
++                    if (SLOT_KEY.matches(key)) {
++                        // A folder's slot: "" means the key was not set (no shortcut id, say).
++                        val v = values.optString(key, "")
++                        if (key.startsWith("APP_SHORTCUT_ID_") && v.isEmpty()) editor.remove(key) else editor.putString(key, v)
++                        continue
++                    }
 +                    put(editor, key, OVERRIDE_KEYS[key] ?: continue, values.get(key))
 +                }
 +            }

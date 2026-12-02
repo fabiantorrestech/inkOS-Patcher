@@ -1,5 +1,5 @@
-From d235e2a2c9c272296dc1dfc8751c61d069f7f076 Mon Sep 17 00:00:00 2001
-From: inkOS Patcher <inkos-patcher@example.invalid>
+From 9742b6656c08b99d4a562cfb21523b868dbe6565 Mon Sep 17 00:00:00 2001
+From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
 Date: Mon, 16 Nov 2026 17:55:45 -0600
 Subject: [PATCH] Home: page indicator side, auto-hide fade, opacity, pill dots
  (inkOS-Patcher)
@@ -31,15 +31,20 @@ Defaults look exactly like vanilla. Only the side indicator changes; the
 bottom Page Dots widget is untouched. Logic lives in
 ui/PageIndicatorOptions.kt; upstream files get small hooks only.
 
+The six rows fold under "Indicator Options ✦" (collapsed by default,
+under "Enable Page Indicator"; its value shows Side · Auto-hide · Style);
+open, they sit one level deeper.
+
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01AeXNKivUGUg3askUMGJmzf
 ---
  .../com/github/gezimos/inkos/MainViewModel.kt |   2 +
  .../com/github/gezimos/inkos/data/Prefs.kt    |  22 +
  .../gezimos/inkos/ui/PageIndicatorOptions.kt  | 381 ++++++++++++++++++
- .../gezimos/inkos/ui/SettingsFragment.kt      |  78 ++++
+ .../gezimos/inkos/ui/SettingsFragment.kt      |  95 +++++
  .../github/gezimos/inkos/ui/compose/HomeUI.kt |  12 +-
- .../res/values/strings_page_indicator.xml     |  41 ++
- 6 files changed, 532 insertions(+), 4 deletions(-)
+ .../res/values/strings_page_indicator.xml     |  43 ++
+ 6 files changed, 551 insertions(+), 4 deletions(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/PageIndicatorOptions.kt
  create mode 100644 app/src/main/res/values/strings_page_indicator.xml
 
@@ -484,90 +489,107 @@ index 0000000..3379a5d
 +    }
 +}
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt b/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt
-index 730e996..982ffc2 100644
+index 730e996..3f5cf52 100644
 --- a/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt
-@@ -963,6 +963,84 @@ class SettingsFragment : Fragment() {
+@@ -963,6 +963,101 @@ class SettingsFragment : Fragment() {
              SettingsSwitch(text = stringResource(R.string.enable_home_pager), fontSize = titleFontSize,
                  description = stringResource(R.string.desc_page_indicator),
                  defaultState = homeUiState.pageIndicatorVisible, onCheckedChange = { viewModel.setPageIndicatorVisible(it) })
-+            // inkOS-Patcher: page-indicator-options. Rows sit indented under "Enable Page Indicator"
-+            // (Fades To and Fade one level deeper, under Auto-hide) and end with ✦.
++            // inkOS-Patcher: page-indicator-options. "Indicator Options ✦" (collapsed by default) sits
++            // under "Enable Page Indicator"; open, its rows sit one level deeper (Fades To and Fade
++            // under Auto-hide) and end with ✦.
 +            var pageIndicatorSide by remember { mutableStateOf(prefs.pageIndicatorSide) }
-+            val pageIndicatorSideLabels = listOf(stringResource(R.string.page_indicator_side_auto), stringResource(R.string.page_indicator_side_left), stringResource(R.string.page_indicator_side_right))
-+            PatcherSubSetting(1) {
-+                SettingsSelect(title = stringResource(R.string.page_indicator_side_title),
-+                    option = pageIndicatorSideLabels.getOrElse(pageIndicatorSide) { pageIndicatorSideLabels[0] },
-+                    description = stringResource(R.string.desc_page_indicator_side),
-+                    enabled = homeUiState.pageIndicatorVisible, fontSize = titleFontSize, onClick = {
-+                        pageIndicatorSide = (pageIndicatorSide + 1) % PageIndicatorOptions.SIDE_COUNT
-+                        prefs.pageIndicatorSide = pageIndicatorSide
-+                    })
-+            }
 +            var pageIndicatorAutoHide by remember { mutableStateOf(prefs.pageIndicatorAutoHide) }
-+            PatcherSubSetting(1) {
-+                SettingsSelect(title = stringResource(R.string.page_indicator_auto_hide_title),
-+                    option = if (pageIndicatorAutoHide == 0) stringResource(R.string.page_indicator_auto_hide_off)
-+                        else stringResource(R.string.page_indicator_auto_hide_seconds, pageIndicatorAutoHide),
-+                    description = stringResource(R.string.desc_page_indicator_auto_hide),
-+                    enabled = homeUiState.pageIndicatorVisible, fontSize = titleFontSize, onClick = {
-+                        pageIndicatorAutoHide = PageIndicatorOptions.nextAutoHide(pageIndicatorAutoHide)
-+                        prefs.pageIndicatorAutoHide = pageIndicatorAutoHide
-+                    })
-+            }
-+            val pageIndicatorAutoHideOn = homeUiState.pageIndicatorVisible && pageIndicatorAutoHide > 0
-+            var pageIndicatorFadedOpacity by remember { mutableStateOf(prefs.pageIndicatorFadedOpacity) }
-+            val fadedOpacityLabel: (Int) -> String = { if (it == 0) getString(R.string.page_indicator_faded_nothing) else "$it%" }
-+            PatcherSubSetting(2) {
-+                SettingsSelect(title = stringResource(R.string.page_indicator_faded_title),
-+                    option = fadedOpacityLabel(pageIndicatorFadedOpacity),
-+                    description = stringResource(R.string.desc_page_indicator_faded),
-+                    enabled = pageIndicatorAutoHideOn, fontSize = titleFontSize, onClick = {
-+                        showPercentPicker(dialogBuilder, requireContext(), getString(R.string.page_indicator_faded_dialog_title),
-+                            getString(R.string.page_indicator_faded_custom_title), PageIndicatorOptions.FADED_OPACITY_PRESETS,
-+                            PageIndicatorOptions.FADED_OPACITY_MIN, PageIndicatorOptions.FADED_OPACITY_MAX, pageIndicatorFadedOpacity,
-+                            fadedOpacityLabel) {
-+                            pageIndicatorFadedOpacity = it
-+                            prefs.pageIndicatorFadedOpacity = it
-+                        }
-+                    })
-+            }
-+            var pageIndicatorFadeStyle by remember { mutableStateOf(prefs.pageIndicatorFadeStyle) }
-+            val pageIndicatorFadeLabels = listOf(stringResource(R.string.page_indicator_fade_smooth), stringResource(R.string.page_indicator_fade_instant))
-+            PatcherSubSetting(2) {
-+                SettingsSelect(title = stringResource(R.string.page_indicator_fade_title),
-+                    option = pageIndicatorFadeLabels.getOrElse(pageIndicatorFadeStyle) { pageIndicatorFadeLabels[0] },
-+                    description = stringResource(R.string.desc_page_indicator_fade),
-+                    enabled = pageIndicatorAutoHideOn, fontSize = titleFontSize, onClick = {
-+                        pageIndicatorFadeStyle = (pageIndicatorFadeStyle + 1) % PageIndicatorOptions.FADE_STYLE_COUNT
-+                        prefs.pageIndicatorFadeStyle = pageIndicatorFadeStyle
-+                    })
-+            }
-+            var pageIndicatorOpacity by remember { mutableStateOf(prefs.pageIndicatorOpacity) }
-+            PatcherSubSetting(1) {
-+                SettingsSelect(title = stringResource(R.string.page_indicator_opacity_title),
-+                    option = "$pageIndicatorOpacity%",
-+                    description = stringResource(R.string.desc_page_indicator_opacity),
-+                    enabled = homeUiState.pageIndicatorVisible, fontSize = titleFontSize, onClick = {
-+                        showPercentPicker(dialogBuilder, requireContext(), getString(R.string.page_indicator_opacity_dialog_title),
-+                            getString(R.string.page_indicator_opacity_custom_title), PageIndicatorOptions.OPACITY_PRESETS,
-+                            PageIndicatorOptions.OPACITY_MIN, PageIndicatorOptions.OPACITY_MAX, pageIndicatorOpacity,
-+                            { "$it%" }) {
-+                            pageIndicatorOpacity = it
-+                            prefs.pageIndicatorOpacity = it
-+                        }
-+                    })
-+            }
 +            var pageIndicatorStyle by remember { mutableStateOf(prefs.pageIndicatorStyle) }
-+            val pageIndicatorStyleLabels = listOf(stringResource(R.string.page_indicator_style_classic), stringResource(R.string.page_indicator_style_pill))
++            val pageIndicatorSummarySides = listOf(stringResource(R.string.page_indicator_side_auto), stringResource(R.string.page_indicator_side_left), stringResource(R.string.page_indicator_side_right))
++            val pageIndicatorSummaryStyles = listOf(stringResource(R.string.page_indicator_style_classic), stringResource(R.string.page_indicator_style_pill))
++            var pageIndicatorOptionsOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
 +            PatcherSubSetting(1) {
-+                SettingsSelect(title = stringResource(R.string.page_indicator_style_title),
-+                    option = pageIndicatorStyleLabels.getOrElse(pageIndicatorStyle) { pageIndicatorStyleLabels[0] },
-+                    description = stringResource(R.string.desc_page_indicator_style),
-+                    enabled = homeUiState.pageIndicatorVisible, fontSize = titleFontSize, onClick = {
-+                        pageIndicatorStyle = (pageIndicatorStyle + 1) % PageIndicatorOptions.STYLE_COUNT
-+                        prefs.pageIndicatorStyle = pageIndicatorStyle
-+                    })
++                SettingsSelect(title = stringResource(R.string.page_indicator_options_title),
++                    option = listOf(pageIndicatorSummarySides.getOrElse(pageIndicatorSide) { pageIndicatorSummarySides[0] },
++                        if (pageIndicatorAutoHide == 0) stringResource(R.string.page_indicator_auto_hide_off)
++                        else stringResource(R.string.page_indicator_auto_hide_seconds, pageIndicatorAutoHide),
++                        pageIndicatorSummaryStyles.getOrElse(pageIndicatorStyle) { pageIndicatorSummaryStyles[0] }
++                    ).joinToString(" · ") + if (pageIndicatorOptionsOpen) "  ⌄" else "  ›",
++                    description = stringResource(R.string.desc_page_indicator_options),
++                    enabled = homeUiState.pageIndicatorVisible, fontSize = titleFontSize,
++                    onClick = { pageIndicatorOptionsOpen = !pageIndicatorOptionsOpen })
++            }
++            if (pageIndicatorOptionsOpen) {
++                val pageIndicatorSideLabels = listOf(stringResource(R.string.page_indicator_side_auto), stringResource(R.string.page_indicator_side_left), stringResource(R.string.page_indicator_side_right))
++                PatcherSubSetting(2) {
++                    SettingsSelect(title = stringResource(R.string.page_indicator_side_title),
++                        option = pageIndicatorSideLabels.getOrElse(pageIndicatorSide) { pageIndicatorSideLabels[0] },
++                        description = stringResource(R.string.desc_page_indicator_side),
++                        enabled = homeUiState.pageIndicatorVisible, fontSize = titleFontSize, onClick = {
++                            pageIndicatorSide = (pageIndicatorSide + 1) % PageIndicatorOptions.SIDE_COUNT
++                            prefs.pageIndicatorSide = pageIndicatorSide
++                        })
++                }
++                PatcherSubSetting(2) {
++                    SettingsSelect(title = stringResource(R.string.page_indicator_auto_hide_title),
++                        option = if (pageIndicatorAutoHide == 0) stringResource(R.string.page_indicator_auto_hide_off)
++                            else stringResource(R.string.page_indicator_auto_hide_seconds, pageIndicatorAutoHide),
++                        description = stringResource(R.string.desc_page_indicator_auto_hide),
++                        enabled = homeUiState.pageIndicatorVisible, fontSize = titleFontSize, onClick = {
++                            pageIndicatorAutoHide = PageIndicatorOptions.nextAutoHide(pageIndicatorAutoHide)
++                            prefs.pageIndicatorAutoHide = pageIndicatorAutoHide
++                        })
++                }
++                val pageIndicatorAutoHideOn = homeUiState.pageIndicatorVisible && pageIndicatorAutoHide > 0
++                var pageIndicatorFadedOpacity by remember { mutableStateOf(prefs.pageIndicatorFadedOpacity) }
++                val fadedOpacityLabel: (Int) -> String = { if (it == 0) getString(R.string.page_indicator_faded_nothing) else "$it%" }
++                PatcherSubSetting(3) {
++                    SettingsSelect(title = stringResource(R.string.page_indicator_faded_title),
++                        option = fadedOpacityLabel(pageIndicatorFadedOpacity),
++                        description = stringResource(R.string.desc_page_indicator_faded),
++                        enabled = pageIndicatorAutoHideOn, fontSize = titleFontSize, onClick = {
++                            showPercentPicker(dialogBuilder, requireContext(), getString(R.string.page_indicator_faded_dialog_title),
++                                getString(R.string.page_indicator_faded_custom_title), PageIndicatorOptions.FADED_OPACITY_PRESETS,
++                                PageIndicatorOptions.FADED_OPACITY_MIN, PageIndicatorOptions.FADED_OPACITY_MAX, pageIndicatorFadedOpacity,
++                                fadedOpacityLabel) {
++                                pageIndicatorFadedOpacity = it
++                                prefs.pageIndicatorFadedOpacity = it
++                            }
++                        })
++                }
++                var pageIndicatorFadeStyle by remember { mutableStateOf(prefs.pageIndicatorFadeStyle) }
++                val pageIndicatorFadeLabels = listOf(stringResource(R.string.page_indicator_fade_smooth), stringResource(R.string.page_indicator_fade_instant))
++                PatcherSubSetting(3) {
++                    SettingsSelect(title = stringResource(R.string.page_indicator_fade_title),
++                        option = pageIndicatorFadeLabels.getOrElse(pageIndicatorFadeStyle) { pageIndicatorFadeLabels[0] },
++                        description = stringResource(R.string.desc_page_indicator_fade),
++                        enabled = pageIndicatorAutoHideOn, fontSize = titleFontSize, onClick = {
++                            pageIndicatorFadeStyle = (pageIndicatorFadeStyle + 1) % PageIndicatorOptions.FADE_STYLE_COUNT
++                            prefs.pageIndicatorFadeStyle = pageIndicatorFadeStyle
++                        })
++                }
++                var pageIndicatorOpacity by remember { mutableStateOf(prefs.pageIndicatorOpacity) }
++                PatcherSubSetting(2) {
++                    SettingsSelect(title = stringResource(R.string.page_indicator_opacity_title),
++                        option = "$pageIndicatorOpacity%",
++                        description = stringResource(R.string.desc_page_indicator_opacity),
++                        enabled = homeUiState.pageIndicatorVisible, fontSize = titleFontSize, onClick = {
++                            showPercentPicker(dialogBuilder, requireContext(), getString(R.string.page_indicator_opacity_dialog_title),
++                                getString(R.string.page_indicator_opacity_custom_title), PageIndicatorOptions.OPACITY_PRESETS,
++                                PageIndicatorOptions.OPACITY_MIN, PageIndicatorOptions.OPACITY_MAX, pageIndicatorOpacity,
++                                { "$it%" }) {
++                                pageIndicatorOpacity = it
++                                prefs.pageIndicatorOpacity = it
++                            }
++                        })
++                }
++                val pageIndicatorStyleLabels = listOf(stringResource(R.string.page_indicator_style_classic), stringResource(R.string.page_indicator_style_pill))
++                PatcherSubSetting(2) {
++                    SettingsSelect(title = stringResource(R.string.page_indicator_style_title),
++                        option = pageIndicatorStyleLabels.getOrElse(pageIndicatorStyle) { pageIndicatorStyleLabels[0] },
++                        description = stringResource(R.string.desc_page_indicator_style),
++                        enabled = homeUiState.pageIndicatorVisible, fontSize = titleFontSize, onClick = {
++                            pageIndicatorStyle = (pageIndicatorStyle + 1) % PageIndicatorOptions.STYLE_COUNT
++                            prefs.pageIndicatorStyle = pageIndicatorStyle
++                        })
++                }
 +            }
              SettingsSwitch(text = stringResource(R.string.home_page_reset), fontSize = titleFontSize,
                  description = stringResource(R.string.desc_page_reset),
@@ -611,10 +633,10 @@ index c82a0ba..89cb1e5 100644
          }
 diff --git a/app/src/main/res/values/strings_page_indicator.xml b/app/src/main/res/values/strings_page_indicator.xml
 new file mode 100644
-index 0000000..b11b69d
+index 0000000..12c09cf
 --- /dev/null
 +++ b/app/src/main/res/values/strings_page_indicator.xml
-@@ -0,0 +1,41 @@
+@@ -0,0 +1,43 @@
 +<?xml version="1.0" encoding="utf-8"?>
 +<!-- inkOS-Patcher: page-indicator-options patch. Kept out of strings.xml so upstream edits never conflict.
 +     Row titles are short because the rows sit indented under "Enable Page Indicator"; the trailing
@@ -655,6 +677,8 @@ index 0000000..b11b69d
 +    <string name="desc_page_indicator_style">Pill: the current page is a long pill</string>
 +    <string name="page_indicator_style_classic">Classic</string>
 +    <string name="page_indicator_style_pill">Pill</string>
++    <string name="page_indicator_options_title">Indicator Options ✦</string>
++    <string name="desc_page_indicator_options">Side, auto-hide, fade, opacity and style of the page indicator. Tap to show or hide them.</string>
 +</resources>
 -- 
 2.43.0

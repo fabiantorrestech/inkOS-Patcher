@@ -10,23 +10,24 @@ Builds [inkOS](https://github.com/gezimos/inkOS) releases with ten extra patches
   | Patched (older) | Everything, as before | Stock settings (patcher settings are stored but unused) |
   | Stock | Stock settings, patcher settings at defaults | Everything |
 
+  Home folders don't exist in stock inkOS, so in a backup each folder slot holds the folder's first app and its other apps fill the empty slots after it (as many as fit). Restoring the same file into the patched app brings the folders back exactly.
+
   Theme exports work the same way for the patcher's look/layout settings (page indicator, page layout, Show Apps). Full backups also carry the app drawer lock and every launcher profile; a running timed wait is not saved.
 
-- **Page layout: choose how many apps each Home page gets.** In Edit Favorites, tap the **x/y apps** title, then **Arrange pages ✦**. It lists your home slots in order with a divider between pages:
+- **Edit Favorites on one screen, with your own page sizes.** Edit Favorites (pinch Home → Edit Favorites, or the setup guide) opens one full-screen page instead of stock's list:
 
-  | Action | How |
+  | Part | How it works |
   | --- | --- |
-  | Move apps between pages | Drag a divider up or down, or tap its ▲ ▼ arrows |
-  | Empty page | Put two dividers next to each other (also works at the very top or bottom) |
-  | Add a page | **+ Add page** adds an empty last page; drag its divider up |
-  | Remove a page | Tap a divider's ✕ (its apps join the page above) |
-  | Back to stock | **Even split** |
+  | **Selected** tab | Every home slot in order, with a page divider between pages. A slot with nothing in it shows as a dim **Empty slot**: it is where Home's "Select App" spot will be. Drag a row or a divider by its ≡, or tap its ▲ ▼. Untick a row to empty its slot. A folder shows **Edit folder ›**. |
+  | **Unselected** tab | Folders (**New Folder ✦**, folders not on Home) and the stock dividers first, then every other app A–Z. A tap puts it in the first free slot (stock's "max favorites" message when full). |
+  | Page breaks | Tap a row to select it, then **+ Page break** starts a new page after it (up to stock's page limit). Two dividers together make an empty page. |
+  | Split Pages Evenly | Asks first, then shares the slots out evenly over the same pages. |
+  | Preview | Shows Home's labels page by page, before saving. |
+  | Save / Cancel | Nothing changes until **Save**: it writes the slots, the page count and the page sizes. |
 
-  Dividers can't pass each other or leave the list. **Save** applies the layout to Home and to the dashed lines in Edit Favorites. Changing "Number of home apps" or "Number of pages" afterwards goes back to the stock even split.
+  Changing **Apps on Home Screen** later keeps your split: the last page takes the difference (12 apps as 4/2/6 → 14 apps gives 4/2/8, 10 apps gives 4/2/4). Changing **Pages on Home Screen** goes back to the stock even split; the slider says so while a split of your own is set. The older **Arrange pages ✦** (tap the **x/y apps** title in the home apps sheet) still works.
 
-  The editor keeps clear of the status bar (when shown) and a camera cutout.
-
-  Also fixes dragging in Edit Favorites: a long drag (onto a page line, say) no longer makes the screen jump to another page when you let go, and the app lands where you drop it.
+  Also fixes dragging in stock Edit Favorites: a long drag no longer makes the screen jump to another page when you let go, and the app lands where you drop it.
 
 - **App drawer toggle: turn the app drawer off.** A new switch, Settings → App Drawer → **Enable App Drawer ✦** (default On). When Off, everything that opens the drawer to browse apps does nothing: the "App Drawer" action on any gesture or shortcut, the Menu key and Backspace on Home, the "App Drawer" home shortcut, and the open-drawer intent. The **Search** action and typing on Home still open search (what it lists follows Show Apps below). Settings and the home-app, favorites and hidden-app pickers still work.
 
@@ -64,7 +65,7 @@ Builds [inkOS](https://github.com/gezimos/inkOS) releases with ten extra patches
   | While typing | once the search box has text, filtering as you type |
   | **After Search key** (default) | only after you type and press Search on the keyboard |
 
-- **Page indicator options: more control over the home page dots.** Six new rows in Settings → Home, indented under **Enable Page Indicator**:
+- **Page indicator options: more control over the home page dots.** Settings → Home → under **Enable Page Indicator** → **Indicator Options ✦** (collapsed; tap to show these six rows):
 
   | Setting | Choices |
   | --- | --- |
@@ -79,7 +80,7 @@ Builds [inkOS](https://github.com/gezimos/inkOS) releases with ten extra patches
 
   Bold = default, which looks exactly like stock inkOS. **On e-ink:** set Fades To = Nothing and Fade = Instant, so the dots switch on and off in one screen refresh instead of flickering through greys.
 
-- **Widget fade: the Android widget stays faded until you tap it.** When the bottom widget is an Android widget, Settings → Home → (under the widget's height and margins) → **Fade When Idle ✦**:
+- **Widget fade: the Android widget stays faded until you tap it.** When the bottom widget is an Android widget, Settings → Home → (under the widget's height and margins) → **Fade When Idle ✦**. Its options (indented rows below) fold under **Fade Options ✦**, collapsed until tapped:
 
   | Setting | Choices |
   | --- | --- |
@@ -99,21 +100,19 @@ Builds [inkOS](https://github.com/gezimos/inkOS) releases with ten extra patches
   The touch that wakes a faded widget also goes to the widget: a swipe scrolls it right away, a tap presses what is under your finger. A swipe near a lit widget never turns Toggle off. Edit mode always shows it fully.
 
 - **Home apps higher: move the home apps above the middle.** Stock inkOS centers the home apps and only lets you move them down. Now the edit-mode drag handle (and Settings → Home → Home Apps Y Offset) also moves them up, until their middle is 64 dp below the top of the screen, which leaves room to raise a bottom widget. No new setting.
-- **Tools: your set-aside apps, one gesture away.** A short list of the apps you want within reach (calculator, calendar, clock, ...) that takes no Home slot and never opens the app drawer:
+- **Tools: your set-aside apps, one gesture away, in named pills.** Apps you want within reach (calculator, calendar, clock, ...) that take no Home slot and never open the app drawer, sorted into **pills** (named groups like "Essentials" and "Sometimes"):
 
   | Part | How it works |
   | --- | --- |
-  | Open it | Assign the new **Tools** action to any gesture (Settings → Gestures: swipes, double tap, clock or date tap, the bottom shortcuts), or pinch Home and pick **Tools ✦** at the top of the quick menu. |
-  | Use it | A card at the bottom of Home with plain labels in your Home font, size and alignment (no icons), each page in its own order. Tap a tool to launch it. No search, no way to your other apps, and nothing to edit there. It appears and closes in one frame, with no slide animation (e-ink friendly): tap outside it, press Back, or pick a tool. |
-  | Pages | Pages instead of scrolling: swipe up or down to jump a whole page at once with no animation (e-ink friendly). Small dim dots at the side show the page, like Home's; tap them for the next page. |
-  | Edit the list | Settings → Home → **Tool Drawer ✦** section (right after Home Apps) → **Tools ✦** → **Edit List ✦** (indented under it): one full-screen page. Your checked tools are on top; untick one and it drops to **Unchecked apps** under the line (every other app, hidden apps too); tick one there and it joins the end of your tools right away. Nothing is kept until **Save**. A rail on the right scrolls without animation (e-ink): **⇈** back to the top, **▲ ▼** a screen at a time. |
-  | Order and pages | On the same page, the tools work like Home's Arrange pages: tap a page divider's ▲ ▼ to move tools between pages (dividers don't drag, so scrolling never moves them), ✕ removes a page, **+ Add page** adds one, **Even split** shares the tools out evenly. Tools move too: drag one by its handle, or tap its ▲ ▼. **Save** applies it. With no dividers, pages fill up by themselves; the card fits a set number of tools a page (as many of your Home rows as fit it; the hint says how many), and Arrange shows a dashed **Card full · next page** line where a longer page goes on to the next; two dividers together make an empty page, as on Home. |
-  | Order of a page | In Edit List, each page shows its order on its divider (on the **Page 1** line for the first page). Tap it to change: **A–Z** (the default), **Custom**, or **Random** (a new order every time Tools opens). Moving a tool out of alphabetical order turns its page to Custom by itself. Only the tools between a page's dividers are ordered; they never leave their page. |
-  | Page dots | Settings → Home → Tool Drawer → **Page Dots ✦**: show or hide the card's dots, with the same options as Home's page indicator: **Side** (Auto, Left, Right), **Auto-hide** (Off, 1–10 s after the card opens or turns a page) with **Fades To** and **Fade** (Smooth, Instant), **Opacity**, **Style** (Classic, Pill). |
-  | Page arrows | **Page Arrows ✦** (on by default): ▲ / ▼ buttons on the right of the card, one tap for the page before or after, no animation (e-ink). |
-  | With the drawer off | Tools still opens. While the drawer is off and locked, Edit List needs your unlock, so Tools can't be used to get around the lock. |
+  | Open it | Assign the new **Tools** action to any gesture (Settings → Gestures), or pinch Home and pick **Tools ✦** at the top of the quick menu. |
+  | Use it | A card at the bottom of Home with plain labels in your Home font, size and alignment (no icons). Tap a tool to launch it. It appears and closes in one frame (e-ink friendly): tap outside, press Back, or pick a tool. |
+  | Pills | With two or more pills, a row on top: the current pill filled, the others outlined; plain ◀ ▶ step through them, or tap one. It always opens on the first pill that is neither hidden nor locked. Swipe left/right to change pill. |
+  | Pages | Swipe up or down: the page flips as your swipe passes Home's swipe distance, a long swipe turns several pages, no animation. Plain ▲ ▼ on the right (**Page Arrows ✦**) and dots at the side (**Page Dots ✦**, with Side, Auto-hide, Fades To, Fade, Opacity and Style folded under **Dot Options ✦**). |
+  | Edit Tools ✦ | Settings → App Drawer → **Tool Drawer ✦** → **Edit Tools ✦**, one full-screen page. **PILLS** box: the pills and **+**; **Move:** ◀ Move / Move ▶; **Actions:** Rename, Delete, Hide, Lock (for the selected pill). **Checked** tab: the pill's tools and page dividers; drag by ≡ or tap ▲ ▼; tap a tool, then **+ Page break** starts a page after it; tap a page's order chip for **A–Z**, **Custom** or **Random** (moving a tool out of A–Z turns its page Custom). **Unchecked** tab: every other app, tick to add. **Split Pages Evenly** (asks, current pill only), **Preview** (the real card with your unsaved changes). A dashed **Card full · next page** line shows where a page too long for the card goes on. Nothing is kept until **Save**. |
+  | Lock or hide a pill | **Lock** (or Settings → App Drawer → Tool Drawer → **Pill Locks ✦**): tick any of the App Drawer lock's unlocks (Password, Timed wait, Type a sentence, Math, QR/Barcode); any one opens the pill, and only those are offered. Their setup is shared with the drawer lock (a missing one is set up when you save). A locked pill shows a lock mark and asks when tapped; it stays open until the card closes. Arrows and swipes skip it. **Hide** takes a pill off the card. Unticking an unlock or showing a hidden pill asks for its unlock first. |
+  | With the drawer off | Tools still opens. While the drawer is off and locked, Edit Tools needs your unlock. |
 
-  The list is saved in backups and per launcher profile.
+  Lists from older versions load as one pill named "Tools". Pills, their locks and hidden flags are saved in backups and per launcher profile.
 
 - **Folders: several apps in one home slot.** Hold an empty home slot and pick **New Folder ✦** (the first item of the picker, with a line under the folder items), name it, tick its apps. A folder sits in a normal slot, so it drags in edit mode and counts toward page sizes like any app:
 
@@ -127,7 +126,7 @@ Builds [inkOS](https://github.com/gezimos/inkOS) releases with ten extra patches
   | In Edit Favorites | A folder shows its marker. Tap a ticked folder to open the folder editor. |
   | On Home | **Folder Marker ✦**: "Name ›" (default), "Name/", "Name (count)" or none. Stock inkOS shows a folder as a plain label that does nothing. |
 
-  The settings sit in Settings → Home, under **Apps on Home Screen**. Folders are saved in backups and per launcher profile.
+  The settings sit in Settings → Home, under **Apps on Home Screen**, folded under **Folders ✦** (collapsed until tapped). Folders are saved in backups and per launcher profile.
 
 
 Unofficial build, not made by the inkOS developer. Supports inkOS **v0.6 and later**.
@@ -173,21 +172,25 @@ A patch is a list of edits, like "in this file, replace this line with that one.
   ```
 
   Stock inkOS's importer skips nested values, so it never sees the patcher settings. It reads the top-level `HOME_PAGES_NUM` (2 non-empty pages). The patched importer runs the stock import, then applies `prefs` and `overrides` (known keys only).
+
+  Folder slots are unpacked for stock: the top-level `APP_PACKAGE_n` / `APP_NAME_n` / `APP_ACTIVITY_n` / `APP_USER_n` of a folder slot and of the empty slots after it hold the folder's apps; their real values go in `overrides` (`HOME_FOLDERS` is read as text, no dependency on home-folders).
 - **`Prefs.kt`.** Four one-line hooks: full backup, full restore, theme export, theme import.
 
 ### What the page-layout patch changes
 
 - **New file `ui/HomePageLayout.kt`.** Reading, checking and saving the page sizes, and splitting the home apps by them.
 - **New file `ui/PageLayoutEditor.kt`.** The Arrange Pages screen and its button.
+- **New file `ui/FavoritesEditor.kt`.** The one-screen Edit Favorites (its own view over the current screen). Folder calls (`pickerItems`, `picked`, `openEditor`) go to home-folders through reflection, so the patch builds alone.
 - **New file `res/values/strings_page_layout.xml`.** Its strings.
 - **`HomeFragment.kt`, `HomeUI.kt`.** `chunked(appsPerPage)` becomes `HomePageLayout.rememberPages(...)` (one line each), plus the D-pad "previous page" index.
 - **`AppsUI.kt`, `AppsFragment.kt`.** Edit Favorites' dashed lines follow the layout; Arrange Pages sees your unsaved picks. Also fixes two stock Edit Favorites drag bugs: lifting after a long drag no longer turns the page (the screen jump), and the drop row uses the real row spacing.
 - **`Prefs.kt`, `EditModeHelper.kt`.** One stored setting (`HOME_PAGE_SIZES`) and the Arrange pages button in the home apps / pages sheet.
+- **`HomeFragment.kt`, `OnboardingScreen.kt`, `SettingsFragment.kt`.** One line each: open the new editor (stock's list if it can't), and the Pages slider's note.
 
 ### What the app-drawer-toggle patch changes
 
 - **New file `ui/AppDrawerToggle.kt`.** The setting key, its default (On) and the one `isEnabled` check, which also ends a timed wait that has run out.
-- **New folder `ui/lock/`.** `PatcherLock.kt` (the lock rules, `isLocked`, `guard`, the method list other patches add to), `LockMethods.kt` (password, timed wait, typing, math), `LockSheets.kt` (the sheets), `AppDrawerToggleRows.kt` (the two settings rows).
+- **New folder `ui/lock/`.** `PatcherLock.kt` (the lock rules, `isLocked`, `guard`, the method list other patches add to, and `challengeAny` / `setUp` for locks that pick their own methods, like a Tools pill), `LockMethods.kt` (password, timed wait, typing, math), `LockSheets.kt` (the sheets), `AppDrawerToggleRows.kt` (the two settings rows).
 - **New file `res/values/strings_app_drawer_toggle.xml`.** The strings.
 - **`GestureHelper.kt`, `MainActivity.kt`, `AppsRepository.kt`.** One-line guards on each path that opens the drawer.
 - **`Prefs.kt`, `SettingsFragment.kt`, `ComposeDialogManager.kt`.** One stored setting (`APP_DRAWER_ENABLED`), one call that draws both rows at the top of Settings → App Drawer, and the lock check on Restore Data and Clear All Data.
@@ -248,10 +251,10 @@ Only the page indicator beside the home apps changes. The bottom "Page Dots" wid
 
 Sits on app-drawer-toggle (doc/adr/0002), for the lock.
 
-- **New file `ui/tools/ToolsList.kt`.** The stored list (`TOOLS_LIST`, one line per item in display order: a tool as `package|activity|user serial`, a page break as `#page`, `#page custom` or `#page shuffle` by its page's order; a first line `#first custom` / `#first shuffle` gives page 1's), the Tools card (its own instant view over Home, pages in Home's look), the app picker, the Arrange editor (a copy of page-layout's divider editor, plus draggable tools and a per-page order: A–Z, Custom, Random), the quick menu item and the settings rows.
+- **New folder `ui/tools/`.** `ToolsList.kt`: the stored pills (`TOOLS_LIST`: per pill `#pill <name>`, an optional `#pillflags hidden lock=password,math`, an optional `#first custom|shuffle`, then one line per item, a tool as `package|activity|user serial`, a page break as `#page`, `#page custom` or `#page shuffle`; a list with no `#pill` line is one pill), the card (its own instant view over Home), the swipe handling, the quick menu item and the settings section. `ToolsEditor.kt`: Edit Tools. `ToolsPillLocks.kt`: the pill lock sheet and the Pill Locks rows (unlock through `PatcherLock.challengeAny`, each pill with its own timed-wait key). `ToolsDots.kt`: the card's page dots.
 - **New file `res/values/strings_tools_list.xml`.** Its strings.
 - **`Constants.kt`.** The `OpenTools` action and its label (stock inkOS falls back to a gesture's default for an action name it doesn't know, so backups stay safe).
-- **`GestureHelper.kt`, `HomeUI.kt`, `SettingsFragment.kt`.** One line each: run the action, the quick menu item, the Tools List row.
+- **`GestureHelper.kt`, `HomeUI.kt`, `SettingsFragment.kt`.** One line each: run the action, the quick menu item, the Tool Drawer section (Settings → App Drawer, under the drawer switch and its lock).
 
 ### What the home-folders patch changes
 

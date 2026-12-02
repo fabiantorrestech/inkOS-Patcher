@@ -1,4 +1,4 @@
-From f53466a4e1c43073c271bc3cf4c45aa861bb32aa Mon Sep 17 00:00:00 2001
+From 0bbd08ac5328e4e29fc1825aaa01de3f0db187bf Mon Sep 17 00:00:00 2001
 From: inkOS Patcher <inkos-patcher@example.invalid>
 Date: Fri, 20 Nov 2026 19:17:49 +0000
 Subject: [PATCH] Drawer: master On/Off switch for the app drawer, with a lock
@@ -27,8 +27,14 @@ call PatcherLock.isLocked/guard.
 Logic lives in ui/AppDrawerToggle.kt and ui/lock/; upstream files get
 one-line hooks only.
 
+Other patches can lock things of their own with PatcherLock.challengeAny
+(any one of a chosen set of the methods; their setup stays shared) and
+PatcherLock.setUp; a timed wait there runs on its own timer, so it never
+turns the App Drawer back on.
+
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01AeXNKn1J4RMNctKNJG3DJC
+Claude-Session: https://claude.ai/code/session_01AeXNKivUGUg3askUMGJmzf
 ---
  .../com/github/gezimos/inkos/MainActivity.kt  |   5 +-
  .../com/github/gezimos/inkos/data/Prefs.kt    |   5 +
@@ -38,11 +44,11 @@ Claude-Session: https://claude.ai/code/session_01AeXNKn1J4RMNctKNJG3DJC
  .../gezimos/inkos/ui/compose/GestureHelper.kt |   1 +
  .../inkos/ui/dialogs/ComposeDialogManager.kt  |   4 +-
  .../inkos/ui/lock/AppDrawerToggleRows.kt      |  52 +++
- .../gezimos/inkos/ui/lock/LockMethods.kt      | 303 ++++++++++++++++++
- .../gezimos/inkos/ui/lock/LockSheets.kt       | 293 +++++++++++++++++
- .../gezimos/inkos/ui/lock/PatcherLock.kt      | 256 +++++++++++++++
- .../res/values/strings_app_drawer_toggle.xml  |  90 ++++++
- 12 files changed, 1043 insertions(+), 3 deletions(-)
+ .../gezimos/inkos/ui/lock/LockMethods.kt      | 303 ++++++++++++++++
+ .../gezimos/inkos/ui/lock/LockSheets.kt       | 293 ++++++++++++++++
+ .../gezimos/inkos/ui/lock/PatcherLock.kt      | 327 ++++++++++++++++++
+ .../res/values/strings_app_drawer_toggle.xml  |  94 +++++
+ 12 files changed, 1118 insertions(+), 3 deletions(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/AppDrawerToggle.kt
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/lock/AppDrawerToggleRows.kt
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/lock/LockMethods.kt
@@ -249,7 +255,7 @@ index 0000000..6843e5d
 +}
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/lock/LockMethods.kt b/app/src/main/java/com/github/gezimos/inkos/ui/lock/LockMethods.kt
 new file mode 100644
-index 0000000..e2aa605
+index 0000000..29a4e38
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/lock/LockMethods.kt
 @@ -0,0 +1,303 @@
@@ -343,10 +349,10 @@ index 0000000..e2aa605
 +    /** Longest custom wait: 30 days. */
 +    const val MAX_MINUTES = 30 * 1440
 +
-+    private fun minutes(context: Context) =
++    internal fun minutes(context: Context) =
 +        PatcherLock.prefs(context).getInt(KEY_MINUTES, DEFAULT_MINUTES).coerceAtLeast(1)
 +
-+    private fun label(context: Context, minutes: Int) =
++    internal fun label(context: Context, minutes: Int) =
 +        PatcherLock.formatDuration(context, minutes * 60_000L)
 +
 +    override fun summary(context: Context) =
@@ -857,10 +863,10 @@ index 0000000..11cd0ce
 +}
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/lock/PatcherLock.kt b/app/src/main/java/com/github/gezimos/inkos/ui/lock/PatcherLock.kt
 new file mode 100644
-index 0000000..c9bbd47
+index 0000000..d406b77
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/lock/PatcherLock.kt
-@@ -0,0 +1,256 @@
+@@ -0,0 +1,327 @@
 +package com.github.gezimos.inkos.ui.lock
 +
 +import android.content.Context
@@ -1069,6 +1075,77 @@ index 0000000..c9bbd47
 +        }
 +    }
 +
++    // ---------------------------------------------------------------- locks of other patches' own
++    // A patch can lock something of its own (tools-list: one Tools pill) with its own set of the
++    // methods above. The methods' setup (password, sentence, QR...) is shared with the drawer lock;
++    // only which methods are ticked belongs to the locked thing. A timed wait runs on its own
++    // timer ([waitKey]), so it never turns the App Drawer back on.
++
++    /** The methods with these ids, in picker order (QR included when drawer-lock-qr is in). */
++    fun methodsById(ids: Collection<String>): List<LockMethod> = METHODS.filter { it.id in ids }
++
++    /** Runs each method's setup one after another (shared with the drawer lock); [onDone] (false) if one is cancelled. */
++    fun setUp(dialogs: ComposeDialogManager, ms: List<LockMethod>, onDone: (Boolean) -> Unit) =
++        setUpInOrder(LockHost(dialogs), ms, 0, onDone)
++
++    /**
++     * Asks for any one of [ms] (a chooser when there are several), then runs [onPass]. Unlike [guard]
++     * this always asks, whatever the drawer is doing. [label] names the locked thing in the timed wait's
++     * texts; [waitKey] is the prefs key of its own timer.
++     */
++    fun challengeAny(dialogs: ComposeDialogManager, ms: List<LockMethod>, label: String, waitKey: String, onPass: () -> Unit) {
++        if (ms.isEmpty()) { onPass(); return }
++        val host = LockHost(dialogs)
++        val context = host.context
++        fun run(m: LockMethod) {
++            if (m === TimedLock) scopedWait(host, label, waitKey, onPass)
++            else m.challenge(host) { passed -> if (passed) dialogs.activity.window.decorView.post(onPass) }
++        }
++        if (ms.size == 1) { run(ms[0]); return }
++        host.show { close ->
++            LockChoiceSheet(
++                title = context.getString(R.string.patcher_lock_choose_title, label),
++                options = ms.map { LockChoice(context.getString(it.titleRes), it.unlockHint(context)) },
++                selected = -1,
++                onPick = { index -> close(); run(ms[index]) }
++            )
++        }
++    }
++
++    /** Timed wait on its own timer: start it, show what is left, or pass once it has run out. */
++    private fun scopedWait(host: LockHost, label: String, waitKey: String, onPass: () -> Unit) {
++        val context = host.context
++        val prefs = prefs(context)
++        val until = try { prefs.getLong(waitKey, 0L) } catch (_: Exception) { 0L }
++        val now = System.currentTimeMillis()
++        when {
++            until > 0L && now >= until -> {
++                prefs.edit { remove(waitKey) }
++                host.post(onPass)
++            }
++            until > 0L -> host.show { close ->
++                LockConfirmSheet(
++                    title = context.getString(R.string.app_drawer_lock_timed_running_title),
++                    message = context.getString(R.string.patcher_lock_wait_running, label, formatDuration(context, until - now)),
++                    confirmText = context.getString(R.string.app_drawer_lock_timed_cancel_button),
++                    cancelText = context.getString(R.string.app_drawer_lock_timed_keep_button),
++                    onConfirm = { prefs.edit { remove(waitKey) } },
++                    close = close
++                )
++            }
++            else -> host.show { close ->
++                val minutes = TimedLock.minutes(context)
++                LockConfirmSheet(
++                    title = context.getString(R.string.app_drawer_lock_timed_start_title),
++                    message = context.getString(R.string.patcher_lock_wait_start, label, TimedLock.label(context, minutes)),
++                    confirmText = context.getString(R.string.app_drawer_lock_timed_start_button),
++                    onConfirm = { prefs.edit { putLong(waitKey, System.currentTimeMillis() + minutes * 60_000L) } },
++                    close = close
++                )
++            }
++        }
++    }
++
 +    /** "2 d 3 h", "4 h 10 min", "12 min", "less than 1 min". */
 +    fun formatDuration(context: Context, ms: Long): String {
 +        val totalMin = (ms + 59_999L) / 60_000L
@@ -1119,10 +1196,10 @@ index 0000000..c9bbd47
 +}
 diff --git a/app/src/main/res/values/strings_app_drawer_toggle.xml b/app/src/main/res/values/strings_app_drawer_toggle.xml
 new file mode 100644
-index 0000000..a256a7f
+index 0000000..469d72b
 --- /dev/null
 +++ b/app/src/main/res/values/strings_app_drawer_toggle.xml
-@@ -0,0 +1,90 @@
+@@ -0,0 +1,94 @@
 +<?xml version="1.0" encoding="utf-8"?>
 +<!-- inkOS-Patcher: app-drawer-toggle patch. Kept out of strings.xml so upstream edits never conflict. -->
 +<resources>
@@ -1212,7 +1289,11 @@ index 0000000..a256a7f
 +        <item quantity="one">Wrong answer. Try again in %1$d second.</item>
 +        <item quantity="other">Wrong answer. Try again in %1$d seconds.</item>
 +    </plurals>
++    <!-- Locks of other patches' own (e.g. a Tools pill), with their own set of these methods. -->
++    <string name="patcher_lock_choose_title">Unlock “%1$s”: pass any one</string>
++    <string name="patcher_lock_wait_start">“%1$s” opens once %2$s have passed. Tap it again then. You can cancel the wait before.</string>
++    <string name="patcher_lock_wait_running">“%1$s” opens in %2$s.</string>
 +</resources>
 -- 
-2.54.0.windows.1
+2.43.0
 

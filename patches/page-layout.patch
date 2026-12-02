@@ -1,51 +1,55 @@
-From 7b62b3ab6f1a0a847ae2c507a8b70d14b161d4b4 Mon Sep 17 00:00:00 2001
-From: inkOS Patcher <inkos-patcher@example.invalid>
+From eb9a56c6866fe5ec65ace4db79b54252ac2e6d5e Mon Sep 17 00:00:00 2001
+From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
 Date: Fri, 20 Nov 2026 20:36:08 +0000
-Subject: [PATCH] Home: custom page sizes with draggable dividers
+Subject: [PATCH] Home: one-screen Edit Favorites with custom page sizes
  (inkOS-Patcher)
 
-Adds "Arrange pages" to the home apps / pages sheet (tap the "x/y apps"
-title in Edit Favorites). It lists every home slot in order with one
-divider per page break:
-- Drag a divider, or tap its arrows, to move apps between pages.
-  Dividers stop at their neighbours and at the top and bottom of the
-  list; two dividers together make an empty page.
-- X removes a divider, "+ Add page" adds an empty last page, "Even
-  split" restores the stock layout.
-- Save stores one size per page (e.g. "3,0,5") and the new page count.
-- The editor is full screen, edge to edge, with its content kept clear of
-  the status bar (when shown), the navigation bar and a camera cutout.
+Edit Favorites (Home quick menu, onboarding) opens one full-screen
+editor instead of the stock app list:
+- Selected tab: every home slot in order, page dividers between pages,
+  dim "Empty slot" rows where nothing is set. Drag a row or divider by
+  its handle or use the arrows; untick leaves an empty slot.
+- Unselected tab: folders (home-folders, when in) and the stock
+  dividers first, then every other app A-Z; a tap puts it in the first
+  free slot (stock's "max favorites" message when full).
+- Tap a row to select it, "+ Page break" starts a page after it (up to
+  stock's MAX_HOME_PAGES). "Split Pages Evenly" asks first. "Preview"
+  shows Home's labels page by page, unsaved.
+- Save writes the slots (stock saveEditFavorites), the page count and
+  HOME_PAGE_SIZES. Nothing is written before Save.
+The old "Arrange pages" editor stays in the home apps sheet.
 
-Home and the Edit Favorites dashed lines follow the saved sizes while
-they still match "Number of home apps" and "Number of pages"; changing
-either falls back to the stock even split.
+Changing "Apps on Home Screen" keeps the custom split: the last page
+takes the difference (shrinking earlier pages from the end if needed).
+Changing "Pages on Home Screen" goes back to an even split; the slider
+says so while a custom split is set.
 
 Also fixes dragging in Edit Favorites, which could make the screen jump:
-lifting the finger after a long drag (onto a page line, say) reached the
-drawer's page swipe as a fling once the drag had ended and turned the
-page; now the whole touch is ignored for page moves. The drop row now
-uses the measured distance between rows (the list spreads them over the
-page) instead of a fixed row height, so a long drag lands where it was
-dropped.
+lifting the finger after a long drag reached the drawer's page swipe as
+a fling; now the whole touch is ignored for page moves. The drop row
+uses the measured distance between rows instead of a fixed row height.
 
-Logic lives in
-ui/HomePageLayout.kt and ui/PageLayoutEditor.kt; upstream files get
-small hooks only.
+Logic lives in ui/HomePageLayout.kt, ui/PageLayoutEditor.kt and
+ui/FavoritesEditor.kt; upstream files get small hooks only. Folder
+calls go through reflection so the patch builds without home-folders.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01AeXNKn1J4RMNctKNJG3DJC
 Claude-Session: https://claude.ai/code/session_01AeXNKivUGUg3askUMGJmzf
 ---
  .../com/github/gezimos/inkos/data/Prefs.kt    |   5 +
  .../gezimos/inkos/helper/EditModeHelper.kt    |   6 +
  .../github/gezimos/inkos/ui/AppsFragment.kt   |   7 +-
- .../github/gezimos/inkos/ui/HomeFragment.kt   |   6 +-
- .../github/gezimos/inkos/ui/HomePageLayout.kt | 163 +++++++
- .../gezimos/inkos/ui/PageLayoutEditor.kt      | 416 ++++++++++++++++++
+ .../gezimos/inkos/ui/FavoritesEditor.kt       | 707 ++++++++++++++++++
+ .../github/gezimos/inkos/ui/HomeFragment.kt   |   7 +-
+ .../github/gezimos/inkos/ui/HomePageLayout.kt | 191 +++++
+ .../gezimos/inkos/ui/PageLayoutEditor.kt      | 416 +++++++++++
+ .../gezimos/inkos/ui/SettingsFragment.kt      |   2 +-
  .../github/gezimos/inkos/ui/compose/AppsUI.kt |  25 +-
  .../github/gezimos/inkos/ui/compose/HomeUI.kt |   4 +-
- .../main/res/values/strings_page_layout.xml   |  15 +
- 9 files changed, 620 insertions(+), 27 deletions(-)
+ .../inkos/ui/compose/OnboardingScreen.kt      |   1 +
+ .../main/res/values/strings_page_layout.xml   |  36 +
+ 12 files changed, 1379 insertions(+), 28 deletions(-)
+ create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/FavoritesEditor.kt
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/HomePageLayout.kt
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/PageLayoutEditor.kt
  create mode 100644 app/src/main/res/values/strings_page_layout.xml
@@ -117,8 +121,721 @@ index 018da3d..9071bf3 100644
                                              if (state.currentPage == 0 && flag != Constants.AppDrawerFlag.EditFavorites && flag != Constants.AppDrawerFlag.EditHiddenApps) {
                                                  vibratePage()
                                                  findNavController().popBackStack()
+diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/FavoritesEditor.kt b/app/src/main/java/com/github/gezimos/inkos/ui/FavoritesEditor.kt
+new file mode 100644
+index 0000000..8173a0f
+--- /dev/null
++++ b/app/src/main/java/com/github/gezimos/inkos/ui/FavoritesEditor.kt
+@@ -0,0 +1,707 @@
++package com.github.gezimos.inkos.ui
++
++// inkOS-Patcher: page-layout patch. "Edit Favorites" on one screen: picking the home apps and
++// laying out their pages, which stock does in two places (the Edit Favorites list, then this
++// patch's "Arrange pages ✦").
++// - Selected tab: every home slot in order ("Apps on Home Screen" of them), with the page dividers
++//   between them. Apps, empty slots (Home's "Select App" spots) and dividers all move: by the ≡
++//   handle at the right end (the row itself moves in place and drops where it is let go, like
++//   stock Edit Favorites) or by ▲ ▼; ✕ removes a divider; ☑ unticks an app (its slot turns empty,
++//   so nothing else moves). Tap an app to select it: "+ Page break" starts a new page right after
++//   it (nothing selected: an empty page at the end). Up to stock's page limit.
++// - Unselected tab: folders and dividers first (New Folder ✦ and folders not on Home, when the
++//   home-folders patch is in; stock's Empty / — / ··· dividers), then every other app A-Z. A tick
++//   puts it in the first empty slot after the last app (refused, with stock's message, when no
++//   slot is free).
++// - A folder row gets "Edit folder ›" (home-folders' folder editor, when that patch is in).
++// - ▲ / ▼ on the right scroll a screen at a time, no animation (e-ink). Footer: Split Pages Evenly
++//   (asks first), Preview (Home's pages with these slots, read-only), + Page break.
++// Save writes the slots (stock saveEditFavorites), the page count and HOME_PAGE_SIZES. Nothing is
++// kept until Save; Cancel and Back drop the changes. A plain full-screen view over the content.
++// The home-folders patch is optional here (each patch builds alone), so it is reached by name.
++
++import android.app.Activity
++import android.content.Context
++import android.os.Process
++import android.view.ViewGroup
++import android.widget.Toast
++import androidx.activity.ComponentActivity
++import androidx.activity.compose.BackHandler
++import androidx.compose.foundation.background
++import androidx.compose.foundation.border
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.gestures.detectVerticalDragGestures
++import androidx.compose.foundation.interaction.MutableInteractionSource
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.WindowInsets
++import androidx.compose.foundation.layout.fillMaxHeight
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.safeDrawing
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.layout.windowInsetsPadding
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.rounded.CheckBox
++import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
++import androidx.compose.material.icons.rounded.Close
++import androidx.compose.material.icons.rounded.DragHandle
++import androidx.compose.material.icons.rounded.KeyboardArrowDown
++import androidx.compose.material.icons.rounded.KeyboardArrowUp
++import androidx.compose.material3.Icon
++import androidx.compose.material3.Text
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.LaunchedEffect
++import androidx.compose.runtime.collectAsState
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.key
++import androidx.compose.runtime.mutableFloatStateOf
++import androidx.compose.runtime.mutableIntStateOf
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.rememberCoroutineScope
++import androidx.compose.runtime.rememberUpdatedState
++import androidx.compose.runtime.setValue
++import androidx.compose.runtime.snapshots.SnapshotStateList
++import androidx.compose.runtime.toMutableStateList
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.drawBehind
++import androidx.compose.ui.geometry.Offset
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.graphicsLayer
++import androidx.compose.ui.graphics.vector.ImageVector
++import androidx.compose.ui.input.pointer.pointerInput
++import androidx.compose.ui.layout.onSizeChanged
++import androidx.compose.ui.platform.ComposeView
++import androidx.compose.ui.platform.LocalDensity
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.text.font.FontFamily
++import androidx.compose.ui.text.font.FontStyle
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.text.style.TextAlign
++import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.unit.Dp
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++import androidx.compose.ui.zIndex
++import androidx.lifecycle.ViewModelProvider
++import com.github.gezimos.inkos.MainViewModel
++import com.github.gezimos.inkos.R
++import com.github.gezimos.inkos.data.AppListItem
++import com.github.gezimos.inkos.data.Constants
++import com.github.gezimos.inkos.data.Prefs
++import com.github.gezimos.inkos.helper.utils.VibrationHelper
++import com.github.gezimos.inkos.style.SettingsTheme
++import com.github.gezimos.inkos.style.Theme
++import com.github.gezimos.inkos.style.rememberScreenScale
++import com.github.gezimos.inkos.ui.dialogs.ComposeDialogManager
++import com.github.gezimos.inkos.ui.dialogs.SheetTitle
++import kotlinx.coroutines.launch
++import java.text.Collator
++import kotlin.math.abs
++import kotlin.math.roundToInt
++
++object FavoritesEditor {
++
++    /** One row of the Selected list. [app] null with [isBreak] false = an empty slot. */
++    private class Slot(val id: Int, val app: AppListItem?, val isBreak: Boolean = false)
++
++    private const val FOLDER_PKG = "com.inkos.separator.folder"
++    private const val FOLDERS_CLASS = "com.github.gezimos.inkos.ui.folders.HomeFolders"
++
++    private var view: ComposeView? = null
++
++    private fun close() {
++        val v = view ?: return
++        view = null
++        v.post { (v.parent as? ViewGroup)?.removeView(v) }
++    }
++
++    private fun viewModel(activity: Activity): MainViewModel? =
++        (activity as? ComponentActivity)?.let { ViewModelProvider(it)[MainViewModel::class.java] }
++
++    /** Opens the editor over the current screen; false (stock's list opens instead) if it can't. */
++    fun open(activity: Activity?): Boolean {
++        activity ?: return false
++        if (view != null) return true
++        val vm = viewModel(activity) ?: return false
++        val root = activity.window.decorView.findViewById<ViewGroup>(android.R.id.content) ?: return false
++        val isDark = Prefs(activity).appTheme == Constants.Theme.Dark
++        val v = ComposeView(activity)
++        v.setContent {
++            SettingsTheme(isDark) {
++                BackHandler { close() }
++                Editor(activity, vm)
++            }
++        }
++        root.addView(v, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
++        view = v
++        return true
++    }
++
++    // ---------------------------------------------------------------- home-folders, when it is in
++
++    private fun folders(): Any? = try { Class.forName(FOLDERS_CLASS).getField("INSTANCE").get(null) } catch (_: Throwable) { null }
++
++    /** New Folder ✦ and the folders not on Home (home-folders' own picker items), or nothing. */
++    private fun folderItems(context: Context, selected: List<AppListItem>): List<AppListItem> = try {
++        val f = folders() ?: throw IllegalStateException()
++        @Suppress("UNCHECKED_CAST")
++        f.javaClass.getMethod("pickerItems", Context::class.java, Constants.AppDrawerFlag::class.java, Collection::class.java)
++            .invoke(f, context, Constants.AppDrawerFlag.SetHomeApp, selected) as List<AppListItem>
++    } catch (_: Throwable) { emptyList() }
++
++    /** "New Folder" becomes a real folder (named and filled once Home shows); others pass through. */
++    private fun realFolder(context: Context, app: AppListItem): AppListItem = try {
++        val f = folders() ?: throw IllegalStateException()
++        f.javaClass.getMethod("picked", Context::class.java, AppListItem::class.java).invoke(f, context, app) as AppListItem
++    } catch (_: Throwable) { app }
++
++    /** Opens home-folders' folder editor for folder [id]; false when that patch is not in. */
++    private fun editFolder(activity: Activity, id: String): Boolean = try {
++        val f = folders() ?: throw IllegalStateException()
++        f.javaClass.getMethod("openEditor", Activity::class.java, String::class.java, Function0::class.java).invoke(f, activity, id, null)
++        true
++    } catch (_: Throwable) { false }
++
++    private fun isFolder(app: AppListItem?) = app?.activityPackage == FOLDER_PKG
++
++    private fun tick() {
++        try { VibrationHelper.trigger(VibrationHelper.Effect.SELECT) } catch (_: Exception) {}
++    }
++
++    private fun label(context: Context, app: AppListItem): String = when {
++        isFolder(app) -> "${app.activityLabel} ›"
++        app.activityPackage == Constants.SEPARATOR_EMPTY -> context.getString(R.string.favorites_editor_divider_empty)
++        Constants.isSeparator(app.activityPackage) -> context.getString(R.string.favorites_editor_divider, app.activityLabel)
++        else -> app.label
++    }
++
++    private fun same(a: AppListItem, b: AppListItem) =
++        a.activityPackage == b.activityPackage && a.activityClass == b.activityClass && a.user == b.user && a.shortcutId == b.shortcutId
++
++    // ---------------------------------------------------------------- the editor
++
++    @Composable
++    private fun Editor(activity: Activity, vm: MainViewModel) {
++        val dialogs = remember { ComposeDialogManager(activity, activity) }
++        val prefs = remember { Prefs(activity) }
++        val slotCount = remember { prefs.homeAppsNum }
++        val maxPages = remember {
++            try { Constants.updateMaxHomePages(activity) } catch (_: Exception) {}
++            Constants.MAX_HOME_PAGES.coerceAtLeast(1)
++        }
++        var nextId by remember { mutableIntStateOf(0) }
++        val rows: SnapshotStateList<Slot> = remember {
++            val apps = (0 until slotCount).map { prefs.getHomeAppModel(it).takeIf { a -> a.activityPackage.isNotEmpty() } }
++            val sizes = HomePageLayout.sizesFor(activity, slotCount, prefs.homePagesNum.coerceAtLeast(1))
++            val out = ArrayList<Slot>()
++            var at = 0
++            sizes.forEachIndexed { page, size ->
++                if (page > 0) out.add(Slot(nextId++, null, isBreak = true))
++                repeat(size) { if (at < apps.size) out.add(Slot(nextId++, apps[at++])) }
++            }
++            while (at < apps.size) out.add(Slot(nextId++, apps[at++]))
++            out.toMutableStateList()
++        }
++        var selectedTab by remember { mutableStateOf(true) }
++        var selected by remember { mutableStateOf<Int?>(null) }
++
++        val appsFlow = remember { vm.getAppList(includeHiddenApps = true, flag = Constants.AppDrawerFlag.EditFavorites) }
++        val apps by appsFlow.collectAsState()
++        val collator = remember { Collator.getInstance().apply { strength = Collator.PRIMARY } }
++        val placed = rows.mapNotNull { it.app }
++        val used = placed.size
++        val others = apps.filter { a -> !Constants.isSeparator(a.activityPackage) && placed.none { same(it, a) } }
++            .sortedWith(compareBy(collator) { it.label })
++        val u = Process.myUserHandle()
++        val dividers = listOf(
++            AppListItem(" ", Constants.SEPARATOR_EMPTY, "", u, ""),
++            AppListItem("—", Constants.SEPARATOR_EM_DASH, "", u, ""),
++            AppListItem("· · ·", Constants.SEPARATOR_DOTS, "", u, "")
++        )
++        val folderChoices = folderItems(activity, placed)
++
++        /** Puts [app] in the first empty slot after the last app (or any empty slot). */
++        fun add(app: AppListItem) {
++            val lastApp = rows.indexOfLast { it.app != null }
++            val empty = rows.indices.firstOrNull { it > lastApp && !rows[it].isBreak && rows[it].app == null }
++                ?: rows.indices.firstOrNull { !rows[it].isBreak && rows[it].app == null }
++            if (empty == null) {
++                Toast.makeText(activity, activity.getString(R.string.max_favorites_reached, slotCount), Toast.LENGTH_SHORT).show()
++                return
++            }
++            rows[empty] = Slot(rows[empty].id, app)
++            tick()
++        }
++
++        val text = Theme.colors.text
++        val bg = Theme.colors.background
++        val breaks = rows.count { it.isBreak }
++        Column(
++            modifier = Modifier
++                .fillMaxSize()
++                .background(bg)
++                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }
++                .windowInsetsPadding(WindowInsets.safeDrawing)
++                .padding(horizontal = 14.dp, vertical = 10.dp),
++            verticalArrangement = Arrangement.spacedBy(8.dp)
++        ) {
++            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
++                HeaderText(stringResource(R.string.cancel)) { close() }
++                Text(stringResource(R.string.favorites_editor_title, used, slotCount), style = SettingsTheme.typography.title, color = text)
++                HeaderText(stringResource(R.string.btn_save), bold = true) {
++                    save(activity, vm, rows.toList())
++                    close()
++                }
++            }
++            Row(modifier = Modifier.fillMaxWidth().border(1.dp, text, RoundedCornerShape(10.dp))) {
++                Tab(stringResource(R.string.favorites_editor_tab_selected, used), selectedTab, Modifier.weight(1f)) { selectedTab = true }
++                Tab(stringResource(R.string.favorites_editor_tab_unselected, others.size), !selectedTab, Modifier.weight(1f)) { selectedTab = false; selected = null }
++            }
++
++            val scroll = rememberScrollState()
++            val scope = rememberCoroutineScope()
++            var viewport by remember { mutableIntStateOf(0) }
++            val rowHeight = 46.dp
++            val rowPx = with(LocalDensity.current) { rowHeight.toPx() }
++            LaunchedEffect(selectedTab) { scroll.scrollTo(0) }
++            Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
++                Column(
++                    modifier = Modifier.weight(1f).fillMaxHeight().onSizeChanged { viewport = it.height }.verticalScroll(scroll)
++                ) {
++                    if (selectedTab) {
++                        SelectedList(activity, rows, rowHeight, rowPx, selected) { selected = it }
++                    } else {
++                        Section(stringResource(R.string.favorites_editor_folders_dividers))
++                        for (item in folderChoices + dividers) {
++                            key("fd", item.activityPackage, item.activityClass) {
++                                AddLine(item.label.ifBlank { label(activity, item) }, rowHeight) { add(item) }
++                            }
++                        }
++                        Box(Modifier.fillMaxWidth().padding(vertical = 6.dp).height(1.dp).background(text.copy(alpha = 0.4f)))
++                        Section(stringResource(R.string.favorites_editor_apps))
++                        if (apps.isEmpty()) Note(stringResource(R.string.favorites_editor_loading))
++                        for (app in others) {
++                            key("app", app.activityPackage, app.activityClass, app.user.hashCode(), app.shortcutId) {
++                                AddLine(app.label, rowHeight) { add(app) }
++                            }
++                        }
++                    }
++                }
++                val step = (viewport - rowPx).toInt().coerceAtLeast(rowPx.toInt())
++                Column(modifier = Modifier.fillMaxHeight().padding(start = 6.dp), verticalArrangement = Arrangement.SpaceBetween) {
++                    BoxArrow(Icons.Rounded.KeyboardArrowUp, scroll.value > 0) { scope.launch { scroll.scrollTo((scroll.value - step).coerceAtLeast(0)) } }
++                    BoxArrow(Icons.Rounded.KeyboardArrowDown, scroll.value < scroll.maxValue) { scope.launch { scroll.scrollTo((scroll.value + step).coerceAtMost(scroll.maxValue)) } }
++                }
++            }
++
++            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                FooterButton(stringResource(R.string.favorites_editor_split), false, Modifier.weight(1.3f), selectedTab && breaks > 0) {
++                    dialogs.showSheet {
++                        SheetTitle(stringResource(R.string.favorites_editor_split))
++                        Text(stringResource(R.string.favorites_editor_split_confirm), style = SettingsTheme.typography.item,
++                            color = Theme.colors.text, modifier = Modifier.padding(vertical = 8.dp))
++                        Row(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
++                            FooterButton(stringResource(R.string.cancel), false, Modifier.weight(1f), true) { dialogs.dismissAll() }
++                            FooterButton(stringResource(R.string.favorites_editor_split_go), true, Modifier.weight(1f), true) {
++                                dialogs.dismissAll()
++                                splitEvenly(rows) { nextId++ }
++                                selected = null
++                                tick()
++                            }
++                        }
++                    }
++                }
++                FooterButton(stringResource(R.string.favorites_editor_preview), true, Modifier.weight(1f), true) {
++                    showPreview(activity, rows.toList())
++                }
++                FooterButton(stringResource(R.string.favorites_editor_page_break), false, Modifier.weight(1.3f), selectedTab && breaks + 1 < maxPages) {
++                    val at = selected?.let { id -> rows.indexOfFirst { it.id == id } } ?: -1
++                    val line = Slot(nextId++, null, isBreak = true)
++                    if (at >= 0) rows.add(at + 1, line) else rows.add(line)
++                    selected = null
++                    tick()
++                    if (at < 0) scope.launch { scroll.scrollTo(scroll.maxValue) }
++                }
++            }
++            Text(stringResource(R.string.favorites_editor_hint, maxPages), style = SettingsTheme.typography.body, color = text.copy(alpha = 0.6f))
++        }
++    }
++
++    /** Keeps the page count; shares the slots out the stock way (HomePageLayout.evenSizes), in order. */
++    private fun splitEvenly(rows: SnapshotStateList<Slot>, newId: () -> Int) {
++        val slots = rows.filter { !it.isBreak }
++        val pages = rows.count { it.isBreak } + 1
++        val sizes = HomePageLayout.evenSizes(slots.size, pages)
++        val out = ArrayList<Slot>()
++        var at = 0
++        sizes.forEachIndexed { page, size ->
++            if (page > 0) out.add(Slot(newId(), null, isBreak = true))
++            repeat(size) { if (at < slots.size) out.add(slots[at++]) }
++        }
++        while (at < slots.size) out.add(slots[at++])
++        rows.clear()
++        rows.addAll(out)
++    }
++
++    private fun save(activity: Activity, vm: MainViewModel, rows: List<Slot>) {
++        val slots = rows.filter { !it.isBreak }
++        val sizes = ArrayList<Int>()
++        var count = 0
++        for (r in rows) { if (r.isBreak) { sizes.add(count); count = 0 } else count++ }
++        sizes.add(count)
++        val u = Process.myUserHandle()
++        val apps = slots.map { s -> s.app?.let { realFolder(activity, it) } ?: AppListItem("", "", "", u, "") }
++        try {
++            vm.setHomePagesNum(sizes.size)
++            HomePageLayout.save(activity, sizes)
++            vm.saveEditFavorites(apps)
++        } catch (_: Exception) {}
++    }
++
++    // ---------------------------------------------------------------- the Selected list
++
++    @Composable
++    private fun SelectedList(activity: Activity, rows: SnapshotStateList<Slot>, rowHeight: Dp, rowPx: Float, selected: Int?, onSelect: (Int?) -> Unit) {
++        var dragId by remember { mutableStateOf<Int?>(null) }
++        var dragOffset by remember { mutableFloatStateOf(0f) }
++        // Two dividers together (or one at an end) make an empty page: an "Empty page" line shows it.
++        val emptyBefore = BooleanArray(rows.size) { i -> rows[i].isBreak && (i == 0 || rows[i - 1].isBreak) }
++        val emptyAtEnd = rows.isEmpty() || rows.last().isBreak
++        val visual = IntArray(rows.size)
++        val pageOf = IntArray(rows.size)
++        run {
++            var extra = 0
++            var page = 1
++            for (i in rows.indices) {
++                if (emptyBefore[i]) extra++
++                visual[i] = i + extra
++                if (rows[i].isBreak) pageOf[i] = ++page
++            }
++        }
++        val lastVisual = (rows.size - 1) + emptyBefore.count { it } + if (emptyAtEnd) 1 else 0
++        fun rowAtVisual(target: Int, from: Int): Int {
++            var best = from
++            for (j in rows.indices) {
++                val d = abs(visual[j] - target)
++                val bestD = abs(visual[best] - target)
++                if (d < bestD || (d == bestD && abs(j - from) < abs(best - from))) best = j
++            }
++            return best
++        }
++        fun moveTo(from: Int, target: Int) {
++            if (from !in rows.indices) return
++            val to = target.coerceIn(0, rows.lastIndex)
++            if (to == from) return
++            rows.add(to, rows.removeAt(from))
++            tick()
++        }
++
++        PageHeading(stringResource(R.string.favorites_editor_page, 1), rowHeight)
++        rows.forEachIndexed { i, slot ->
++            val dragging = dragId == slot.id
++            val offset = if (dragging) dragOffset.coerceIn(-visual[i] * rowPx, (lastVisual - visual[i]) * rowPx) else 0f
++            val drag = Drag(
++                start = { dragId = slot.id; dragOffset = 0f },
++                move = { dragOffset += it },
++                end = {
++                    val from = rows.indexOfFirst { it.id == slot.id }
++                    if (from >= 0) moveTo(from, rowAtVisual(visual[from] + (dragOffset / rowPx).roundToInt(), from))
++                    dragId = null; dragOffset = 0f
++                }
++            )
++            if (emptyBefore[i]) EmptyPageLine(rowHeight)
++            key(slot.id) {
++                when {
++                    slot.isBreak -> DividerLine(
++                        stringResource(R.string.favorites_editor_page, pageOf[i]), rowHeight, offset, dragging,
++                        i > 0, i < rows.lastIndex, drag,
++                        onUp = { moveTo(i, i - 1) }, onDown = { moveTo(i, i + 1) },
++                        onRemove = { rows.removeAll { it.id == slot.id }; tick() }
++                    )
++                    else -> SlotLine(
++                        text = slot.app?.let { label(activity, it) } ?: stringResource(R.string.favorites_editor_empty_slot),
++                        empty = slot.app == null, height = rowHeight, offsetY = offset, dragging = dragging,
++                        selected = selected == slot.id, canUp = i > 0, canDown = i < rows.lastIndex, drag = drag,
++                        folderId = slot.app?.takeIf { isFolder(it) }?.activityClass?.takeIf { it != "new" && folders() != null },
++                        onEditFolder = { id -> editFolder(activity, id) },
++                        onSelect = { onSelect(if (selected == slot.id) null else slot.id) },
++                        onUp = { moveTo(i, i - 1) }, onDown = { moveTo(i, i + 1) },
++                        onUntick = {
++                            val at = rows.indexOfFirst { it.id == slot.id }
++                            if (at >= 0) rows[at] = Slot(slot.id, null)
++                            tick()
++                        }
++                    )
++                }
++            }
++        }
++        if (emptyAtEnd) EmptyPageLine(rowHeight)
++    }
++
++    private class Drag(val start: () -> Unit, val move: (Float) -> Unit, val end: () -> Unit)
++
++    @Composable
++    private fun Handle(tint: Color, drag: Drag) {
++        val latest by rememberUpdatedState(drag)
++        Box(
++            modifier = Modifier.size(44.dp).pointerInput(Unit) {
++                detectVerticalDragGestures(
++                    onDragStart = { latest.start() }, onDragEnd = { latest.end() }, onDragCancel = { latest.end() }
++                ) { change, amount -> change.consume(); latest.move(amount) }
++            },
++            contentAlignment = Alignment.Center
++        ) { Icon(Icons.Rounded.DragHandle, contentDescription = null, tint = tint) }
++    }
++
++    private fun Modifier.dragged(offsetY: Float, dragging: Boolean, bg: Color, line: Color): Modifier =
++        this.zIndex(if (dragging) 1f else 0f)
++            .graphicsLayer { translationY = offsetY }
++            .background(bg)
++            .then(if (dragging) Modifier.drawBehind {
++                drawLine(line, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx())
++                drawLine(line, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx())
++            } else Modifier)
++
++    @Composable
++    private fun SlotLine(
++        text: String, empty: Boolean, height: Dp, offsetY: Float, dragging: Boolean, selected: Boolean,
++        canUp: Boolean, canDown: Boolean, drag: Drag, folderId: String?, onEditFolder: (String) -> Unit,
++        onSelect: () -> Unit, onUp: () -> Unit, onDown: () -> Unit, onUntick: () -> Unit
++    ) {
++        val t = Theme.colors.text
++        val bg = Theme.colors.background
++        val fg = if (selected) bg else if (empty) t.copy(alpha = 0.45f) else t
++        Row(
++            modifier = Modifier.fillMaxWidth().height(height).dragged(offsetY, dragging, bg, t)
++                .then(if (selected) Modifier.background(t, RoundedCornerShape(8.dp)) else Modifier),
++            verticalAlignment = Alignment.CenterVertically
++        ) {
++            IconTap(if (empty) Icons.Rounded.CheckBoxOutlineBlank else Icons.Rounded.CheckBox, fg, !empty, onUntick)
++            Text(
++                text, style = SettingsTheme.typography.item, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis,
++                fontStyle = if (empty) FontStyle.Italic else FontStyle.Normal,
++                modifier = Modifier.weight(1f)
++                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onSelect() }
++                    .padding(vertical = 10.dp)
++            )
++            if (folderId != null) {
++                Box(
++                    modifier = Modifier.border(1.dp, fg, RoundedCornerShape(8.dp))
++                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onEditFolder(folderId) }
++                        .padding(horizontal = 6.dp, vertical = 3.dp)
++                ) { Text(stringResource(R.string.favorites_editor_edit_folder), style = SettingsTheme.typography.body, color = fg, maxLines = 1) }
++            }
++            IconTap(Icons.Rounded.KeyboardArrowUp, fg, canUp, onUp)
++            IconTap(Icons.Rounded.KeyboardArrowDown, fg, canDown, onDown)
++            Handle(fg, drag)
++        }
++    }
++
++    @Composable
++    private fun DividerLine(
++        text: String, height: Dp, offsetY: Float, dragging: Boolean, canUp: Boolean, canDown: Boolean, drag: Drag,
++        onUp: () -> Unit, onDown: () -> Unit, onRemove: () -> Unit
++    ) {
++        val t = Theme.colors.text
++        Row(
++            modifier = Modifier.fillMaxWidth().height(height).dragged(offsetY, dragging, Theme.colors.background, t).padding(start = 4.dp),
++            verticalAlignment = Alignment.CenterVertically
++        ) {
++            Text(text, style = SettingsTheme.typography.item, color = t, maxLines = 1)
++            Spacer(Modifier.size(8.dp))
++            Box(Modifier.weight(1f).height(2.dp).background(t))
++            IconTap(Icons.Rounded.KeyboardArrowUp, t, canUp, onUp)
++            IconTap(Icons.Rounded.KeyboardArrowDown, t, canDown, onDown)
++            IconTap(Icons.Rounded.Close, t, true, onRemove)
++            Handle(t, drag)
++        }
++    }
++
++    @Composable
++    private fun PageHeading(text: String, height: Dp) {
++        val color = Theme.colors.text.copy(alpha = 0.6f)
++        Row(modifier = Modifier.fillMaxWidth().height(height).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
++            Text(text, style = SettingsTheme.typography.item, color = color, maxLines = 1)
++            Spacer(Modifier.size(8.dp))
++            Box(Modifier.weight(1f).height(1.dp).background(color))
++        }
++    }
++
++    @Composable
++    private fun EmptyPageLine(height: Dp) {
++        Box(modifier = Modifier.fillMaxWidth().height(height).padding(start = 44.dp), contentAlignment = Alignment.CenterStart) {
++            Text(stringResource(R.string.favorites_editor_empty_page), style = SettingsTheme.typography.item,
++                color = Theme.colors.text.copy(alpha = 0.5f), maxLines = 1)
++        }
++    }
++
++    @Composable
++    private fun AddLine(text: String, height: Dp, onClick: () -> Unit) {
++        Row(
++            modifier = Modifier.fillMaxWidth().height(height)
++                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onClick() }
++                .padding(start = 8.dp),
++            verticalAlignment = Alignment.CenterVertically
++        ) {
++            Text(text, style = SettingsTheme.typography.item, color = Theme.colors.text, maxLines = 1,
++                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
++            Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
++                Icon(Icons.Rounded.CheckBoxOutlineBlank, contentDescription = null, tint = Theme.colors.text)
++            }
++        }
++    }
++
++    @Composable
++    private fun Section(text: String) {
++        Text(text, style = SettingsTheme.typography.body, color = Theme.colors.text.copy(alpha = 0.6f), modifier = Modifier.padding(vertical = 6.dp))
++    }
++
++    @Composable
++    private fun Note(text: String) {
++        Text(text, style = SettingsTheme.typography.item, color = Theme.colors.text.copy(alpha = 0.7f), modifier = Modifier.padding(vertical = 8.dp))
++    }
++
++    @Composable
++    private fun IconTap(icon: ImageVector, tint: Color, enabled: Boolean, onClick: () -> Unit) {
++        Box(
++            modifier = Modifier.size(40.dp)
++                .clickable(enabled = enabled, indication = null, interactionSource = remember { MutableInteractionSource() }) { onClick() },
++            contentAlignment = Alignment.Center
++        ) { Icon(icon, contentDescription = null, tint = tint.copy(alpha = if (enabled) 1f else 0.3f)) }
++    }
++
++    @Composable
++    private fun BoxArrow(icon: ImageVector, enabled: Boolean, onClick: () -> Unit) {
++        val color = Theme.colors.text.copy(alpha = if (enabled) 1f else 0.3f)
++        Box(
++            modifier = Modifier.size(36.dp).border(1.dp, color, RoundedCornerShape(8.dp))
++                .clickable(enabled = enabled, indication = null, interactionSource = remember { MutableInteractionSource() }) { onClick() },
++            contentAlignment = Alignment.Center
++        ) { Icon(icon, contentDescription = null, tint = color) }
++    }
++
++    @Composable
++    private fun Tab(label: String, active: Boolean, modifier: Modifier, onClick: () -> Unit) {
++        val t = Theme.colors.text
++        val bg = Theme.colors.background
++        Box(
++            modifier = modifier
++                .then(if (active) Modifier.background(t, RoundedCornerShape(9.dp)) else Modifier)
++                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onClick() }
++                .padding(vertical = 10.dp),
++            contentAlignment = Alignment.Center
++        ) {
++            Text(label, style = SettingsTheme.typography.item, color = if (active) bg else t, maxLines = 1,
++                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
++        }
++    }
++
++    @Composable
++    private fun FooterButton(label: String, filled: Boolean, modifier: Modifier, enabled: Boolean, onClick: () -> Unit) {
++        val t = Theme.colors.text
++        val bg = Theme.colors.background
++        val alpha = if (enabled) 1f else 0.3f
++        val shape = RoundedCornerShape(8.dp)
++        Box(
++            modifier = modifier
++                .then(if (filled) Modifier.background(t.copy(alpha = alpha), shape) else Modifier)
++                .border(1.dp, t.copy(alpha = alpha), shape)
++                .clickable(enabled = enabled, interactionSource = remember { MutableInteractionSource() }, indication = null) { onClick() }
++                .padding(vertical = 12.dp),
++            contentAlignment = Alignment.Center
++        ) { Text(label, style = SettingsTheme.typography.item, color = if (filled) bg else t.copy(alpha = alpha), maxLines = 1) }
++    }
++
++    @Composable
++    private fun HeaderText(label: String, bold: Boolean = false, onClick: () -> Unit) {
++        Text(
++            label, style = SettingsTheme.typography.item, color = Theme.colors.text,
++            fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal,
++            modifier = Modifier
++                .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) { onClick() }
++                .padding(vertical = 8.dp, horizontal = 4.dp)
++        )
++    }
++
++    // ---------------------------------------------------------------- Preview
++
++    private var preview: ComposeView? = null
++
++    private fun closePreview() {
++        val v = preview ?: return
++        preview = null
++        v.post { (v.parent as? ViewGroup)?.removeView(v) }
++    }
++
++    /**
++     * Home's pages with the unsaved slots, read-only: the labels in Home's font, size, caps and
++     * alignment, one page at a time (▲ ▼ to turn, no animation). A tap elsewhere or Back closes it.
++     */
++    private fun showPreview(activity: Activity, rows: List<Slot>) {
++        closePreview()
++        val root = activity.window.decorView.findViewById<ViewGroup>(android.R.id.content) ?: return
++        val prefs = Prefs(activity)
++        val isDark = prefs.appTheme == Constants.Theme.Dark
++        val pages = ArrayList<List<Slot>>()
++        var current = ArrayList<Slot>()
++        for (r in rows) { if (r.isBreak) { pages.add(current); current = ArrayList() } else current.add(r) }
++        pages.add(current)
++        val v = ComposeView(activity)
++        v.setContent {
++            SettingsTheme(isDark) {
++                BackHandler { closePreview() }
++                val scale = rememberScreenScale()
++                val font = remember {
++                    try { prefs.appsFont.getFont(activity, prefs.getCustomFontPathForContext("apps")) } catch (_: Exception) { null }
++                        ?.let { FontFamily(it) } ?: FontFamily.Default
++                }
++                val align = when (prefs.homeAlignment) { 1 -> TextAlign.Center; 2 -> TextAlign.End; else -> TextAlign.Start }
++                var page by remember { mutableIntStateOf(0) }
++                Box(
++                    modifier = Modifier.fillMaxSize().background(Theme.colors.background)
++                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { closePreview() }
++                        .windowInsetsPadding(WindowInsets.safeDrawing)
++                        .padding(24.dp)
++                ) {
++                    Text(
++                        stringResource(R.string.favorites_editor_preview_title, page + 1, pages.size),
++                        style = SettingsTheme.typography.body, color = Theme.colors.text.copy(alpha = 0.6f),
++                        modifier = Modifier.align(Alignment.TopStart)
++                    )
++                    Column(modifier = Modifier.align(Alignment.Center).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy((prefs.textPaddingSize * 2).dp)) {
++                        for (slot in pages.getOrElse(page) { emptyList() }) {
++                            val app = slot.app
++                            val raw = when {
++                                app == null -> activity.getString(R.string.select_app)
++                                app.activityPackage == Constants.SEPARATOR_EMPTY -> " "
++                                Constants.isSeparator(app.activityPackage) && !isFolder(app) -> app.activityLabel
++                                isFolder(app) -> "${app.activityLabel} ›"
++                                else -> app.label
++                            }
++                            val shown = if (prefs.allCapsApps) raw.uppercase() else if (prefs.smallCapsApps) raw.lowercase() else raw
++                            Text(shown, fontFamily = font, fontSize = (prefs.appSize * scale).sp, textAlign = align, maxLines = 1,
++                                color = Theme.colors.text.copy(alpha = if (app == null) 0.4f else 1f), modifier = Modifier.fillMaxWidth())
++                        }
++                    }
++                    Column(modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
++                        BoxArrow(Icons.Rounded.KeyboardArrowUp, page > 0) { page-- }
++                        BoxArrow(Icons.Rounded.KeyboardArrowDown, page < pages.lastIndex) { page++ }
++                    }
++                }
++            }
++        }
++        root.addView(v, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
++        preview = v
++    }
++}
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/HomeFragment.kt b/app/src/main/java/com/github/gezimos/inkos/ui/HomeFragment.kt
-index e5514ec..aa28ede 100644
+index e5514ec..7133c6f 100644
 --- a/app/src/main/java/com/github/gezimos/inkos/ui/HomeFragment.kt
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/HomeFragment.kt
 @@ -251,9 +251,7 @@ class HomeFragmentCompose : Fragment() {
@@ -141,12 +858,20 @@ index e5514ec..aa28ede 100644
                                      adjustPageBy = { delta -> try { adjustPageBy(delta, fullRenderState.totalPages) } catch (_: Exception) {} },
                                      onAppClick = { index ->
                                          val app = appsOnPage.getOrNull(index)
+@@ -1112,6 +1110,7 @@ class HomeFragmentCompose : Fragment() {
+     }
+     
+     private fun navigateToEditFavorites() {
++        if (com.github.gezimos.inkos.ui.FavoritesEditor.open(activity)) return // inkOS-Patcher: page-layout
+         showAppList(AppDrawerFlag.EditFavorites, includeHiddenApps = true)
+     }
+ 
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/HomePageLayout.kt b/app/src/main/java/com/github/gezimos/inkos/ui/HomePageLayout.kt
 new file mode 100644
-index 0000000..e1b010a
+index 0000000..93e44f9
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/HomePageLayout.kt
-@@ -0,0 +1,163 @@
+@@ -0,0 +1,191 @@
 +package com.github.gezimos.inkos.ui
 +
 +import android.content.Context
@@ -232,11 +957,39 @@ index 0000000..e1b010a
 +        return List(p) { i -> (slots - i * per).coerceIn(0, per) }
 +    }
 +
-+    /** The saved layout if it still fits [slots] and [pages], else null. */
++    /**
++     * The saved layout for [slots] and [pages], else null. When only "Apps on Home Screen" changed
++     * (same page count), the split is kept and the last page takes the difference: 4/2/6 with 14
++     * apps is 4/2/8, with 10 it is 4/2/4 (a page that can't shrink enough leaves the rest to the
++     * pages before it). A changed page count means an even split (null).
++     */
 +    fun savedSizes(context: Context, slots: Int, pages: Int): List<Int>? =
 +        try {
-+            parse(Prefs(context).homePageSizes)?.takeIf { isValid(it, slots, pages) }
++            fitSizes(parse(Prefs(context).homePageSizes), slots, pages)
 +        } catch (_: Exception) { null }
++
++    /** [sizes] fitted to [slots] as [savedSizes] says, or null when they can't be. */
++    fun fitSizes(sizes: List<Int>?, slots: Int, pages: Int): List<Int>? {
++        if (sizes == null || pages < 1 || sizes.size != pages || sizes.any { it < 0 } || slots < 0) return null
++        val out = sizes.toMutableList()
++        var diff = slots - out.sum()
++        if (diff > 0) out[out.lastIndex] += diff
++        var i = out.lastIndex
++        while (diff < 0 && i >= 0) {
++            val take = minOf(out[i], -diff)
++            out[i] -= take
++            diff += take
++            i--
++        }
++        return out.takeIf { isValid(it, slots, pages) }
++    }
++
++    /** True when a saved split still applies (Settings tells the Pages slider would reset it). */
++    fun hasCustom(context: Context): Boolean = try {
++        val p = Prefs(context)
++        val saved = savedSizes(context, p.homeAppsNum, p.homePagesNum)
++        saved != null && saved != evenSizes(p.homeAppsNum, p.homePagesNum)
++    } catch (_: Exception) { false }
 +
 +    fun sizesFor(context: Context, slots: Int, pages: Int): List<Int> =
 +        savedSizes(context, slots, pages) ?: evenSizes(slots, pages)
@@ -732,6 +1485,19 @@ index 0000000..78f75af
 +        Icon(imageVector = icon, contentDescription = null, tint = tint.copy(alpha = if (enabled) 1f else 0.3f))
 +    }
 +}
+diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt b/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt
+index 730e996..51a0ad2 100644
+--- a/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt
++++ b/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt
+@@ -953,7 +953,7 @@ class SettingsFragment : Fragment() {
+             )
+             SettingsSelect(
+                 title = stringResource(R.string.pages_on_home_screen), option = homeUiState.homePagesNum.toString(), fontSize = titleFontSize,
+-                description = stringResource(R.string.desc_home_pages_num),
++                description = stringResource(if (HomePageLayout.hasCustom(requireContext())) R.string.desc_home_pages_num_custom else R.string.desc_home_pages_num), // inkOS-Patcher: page-layout
+                 onClick = {
+                     Constants.updateMaxHomePages(requireContext())
+                     dialogBuilder.showSliderDialog(requireContext(), getString(R.string.pages_on_home_screen),
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/compose/AppsUI.kt b/app/src/main/java/com/github/gezimos/inkos/ui/compose/AppsUI.kt
 index b918a3e..9df976d 100644
 --- a/app/src/main/java/com/github/gezimos/inkos/ui/compose/AppsUI.kt
@@ -794,12 +1560,24 @@ index c82a0ba..428975c 100644
      val pageIndex = state.currentPage.coerceIn(0, maxOf(chunks.size - 1, 0))
      val appsOnPage = chunks.getOrNull(pageIndex) ?: emptyList()
      val textAlign = when (state.homeAlignment) {
+diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/compose/OnboardingScreen.kt b/app/src/main/java/com/github/gezimos/inkos/ui/compose/OnboardingScreen.kt
+index 95319ae..5b391c9 100644
+--- a/app/src/main/java/com/github/gezimos/inkos/ui/compose/OnboardingScreen.kt
++++ b/app/src/main/java/com/github/gezimos/inkos/ui/compose/OnboardingScreen.kt
+@@ -84,6 +84,7 @@ class OnboardingFragment : Fragment() {
+                         findNavController().popBackStack()
+                     },
+                     onEditFavorites = {
++                        if (com.github.gezimos.inkos.ui.FavoritesEditor.open(activity)) return@Show // inkOS-Patcher: page-layout
+                         viewModel.getAppList(includeHiddenApps = true, flag = Constants.AppDrawerFlag.EditFavorites)
+                         findNavController().navigate(
+                             R.id.appsFragment,
 diff --git a/app/src/main/res/values/strings_page_layout.xml b/app/src/main/res/values/strings_page_layout.xml
 new file mode 100644
-index 0000000..dbbc9a8
+index 0000000..5397afa
 --- /dev/null
 +++ b/app/src/main/res/values/strings_page_layout.xml
-@@ -0,0 +1,15 @@
+@@ -0,0 +1,36 @@
 +<?xml version="1.0" encoding="utf-8"?>
 +<!-- inkOS-Patcher: page-layout patch. Kept out of strings.xml so upstream edits never conflict. -->
 +<resources>
@@ -814,6 +1592,27 @@ index 0000000..dbbc9a8
 +    <string name="page_layout_save">Save</string>
 +    <string name="page_layout_cancel">Cancel</string>
 +    <string name="page_layout_count">%1$d of %2$d pages</string>
++    <!-- Edit Favorites on one screen (FavoritesEditor). -->
++    <string name="favorites_editor_title">Edit Favorites  %1$d/%2$d</string>
++    <string name="favorites_editor_tab_selected">Selected (%1$d)</string>
++    <string name="favorites_editor_tab_unselected">Unselected (%1$d)</string>
++    <string name="favorites_editor_page">Page %1$d</string>
++    <string name="favorites_editor_empty_page">Empty page</string>
++    <string name="favorites_editor_empty_slot">Empty slot</string>
++    <string name="favorites_editor_edit_folder">Edit folder ›</string>
++    <string name="favorites_editor_divider">Divider %1$s</string>
++    <string name="favorites_editor_divider_empty">Divider (empty space)</string>
++    <string name="favorites_editor_folders_dividers">FOLDERS &amp; DIVIDERS</string>
++    <string name="favorites_editor_apps">APPS A–Z</string>
++    <string name="favorites_editor_loading">Loading apps…</string>
++    <string name="favorites_editor_split">Split Pages Evenly</string>
++    <string name="favorites_editor_split_confirm">This will get rid of your current divider positions AND INSTEAD place an equal number of apps on each Home page. Proceed?</string>
++    <string name="favorites_editor_split_go">Split</string>
++    <string name="favorites_editor_preview">Preview</string>
++    <string name="favorites_editor_page_break">+ Page break</string>
++    <string name="favorites_editor_hint">Tap an app to select it, then “+ Page break” starts a new page after it (up to %1$d pages). Drag a row by its ≡ or use ▲ ▼. Unticking leaves an empty slot. Nothing is kept until Save.</string>
++    <string name="favorites_editor_preview_title">Preview · page %1$d of %2$d · tap to close</string>
++    <string name="desc_home_pages_num_custom">Your own split per page is set in Edit Favorites; changing this goes back to an even split.</string>
 +</resources>
 -- 
 2.43.0
