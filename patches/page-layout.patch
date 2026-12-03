@@ -1,4 +1,4 @@
-From b8385a1e84dace0525252daaa091f8ad5540647d Mon Sep 17 00:00:00 2001
+From 6630d1245396606ab17cfce8009461d7a9faa275 Mon Sep 17 00:00:00 2001
 From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
 Date: Fri, 20 Nov 2026 20:36:08 +0000
 Subject: [PATCH] Home: one-screen Edit Favorites with custom page sizes
@@ -36,13 +36,16 @@ calls go through reflection so the patch builds without home-folders.
 Edit Favorites reopens after the activity is recreated (the overlay
 forgets a detached view).
 
+Edit Favorites has no hint text under its buttons; a long footer label
+("Split Pages Evenly") shrinks to fit, centred.
+
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01AeXNKivUGUg3askUMGJmzf
 ---
  .../com/github/gezimos/inkos/data/Prefs.kt    |   5 +
  .../gezimos/inkos/helper/EditModeHelper.kt    |   6 +
  .../github/gezimos/inkos/ui/AppsFragment.kt   |   7 +-
- .../gezimos/inkos/ui/FavoritesEditor.kt       | 710 ++++++++++++++++++
+ .../gezimos/inkos/ui/FavoritesEditor.kt       | 725 ++++++++++++++++++
  .../github/gezimos/inkos/ui/HomeFragment.kt   |   7 +-
  .../github/gezimos/inkos/ui/HomePageLayout.kt | 191 +++++
  .../gezimos/inkos/ui/PageLayoutEditor.kt      | 416 ++++++++++
@@ -50,8 +53,8 @@ Claude-Session: https://claude.ai/code/session_01AeXNKivUGUg3askUMGJmzf
  .../github/gezimos/inkos/ui/compose/AppsUI.kt |  25 +-
  .../github/gezimos/inkos/ui/compose/HomeUI.kt |   4 +-
  .../inkos/ui/compose/OnboardingScreen.kt      |   1 +
- .../main/res/values/strings_page_layout.xml   |  36 +
- 12 files changed, 1382 insertions(+), 28 deletions(-)
+ .../main/res/values/strings_page_layout.xml   |  35 +
+ 12 files changed, 1396 insertions(+), 28 deletions(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/FavoritesEditor.kt
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/HomePageLayout.kt
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/PageLayoutEditor.kt
@@ -126,10 +129,10 @@ index 018da3d..9071bf3 100644
                                                  findNavController().popBackStack()
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/FavoritesEditor.kt b/app/src/main/java/com/github/gezimos/inkos/ui/FavoritesEditor.kt
 new file mode 100644
-index 0000000..44db35c
+index 0000000..1c3881c
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/FavoritesEditor.kt
-@@ -0,0 +1,710 @@
+@@ -0,0 +1,725 @@
 +package com.github.gezimos.inkos.ui
 +
 +// inkOS-Patcher: page-layout patch. "Edit Favorites" on one screen: picking the home apps and
@@ -206,6 +209,8 @@ index 0000000..44db35c
 +import androidx.compose.runtime.toMutableStateList
 +import androidx.compose.ui.Alignment
 +import androidx.compose.ui.Modifier
++import androidx.compose.ui.unit.isSpecified
++import androidx.compose.ui.draw.drawWithContent
 +import androidx.compose.ui.draw.drawBehind
 +import androidx.compose.ui.geometry.Offset
 +import androidx.compose.ui.graphics.Color
@@ -469,7 +474,6 @@ index 0000000..44db35c
 +                    if (at < 0) scope.launch { scroll.scrollTo(scroll.maxValue) }
 +                }
 +            }
-+            Text(stringResource(R.string.favorites_editor_hint, maxPages), style = SettingsTheme.typography.body, color = text.copy(alpha = 0.6f))
 +        }
 +    }
 +
@@ -755,7 +759,21 @@ index 0000000..44db35c
 +                .clickable(enabled = enabled, interactionSource = remember { MutableInteractionSource() }, indication = null) { onClick() }
 +                .padding(vertical = 12.dp),
 +            contentAlignment = Alignment.Center
-+        ) { Text(label, style = SettingsTheme.typography.item, color = if (filled) bg else t.copy(alpha = alpha), maxLines = 1) }
++        ) { FitText(label, SettingsTheme.typography.item, if (filled) bg else t.copy(alpha = alpha), Modifier.padding(horizontal = 6.dp)) }
++    }
++
++    /** One centred line that shrinks (10% a step, drawn once it fits) until it fits its button. */
++    @Composable
++    private fun FitText(text: String, style: androidx.compose.ui.text.TextStyle, color: Color, modifier: Modifier = Modifier) {
++        val base = if (style.fontSize.isSpecified) style.fontSize else 16.sp
++        var size by remember(text, base) { mutableStateOf(base) }
++        var ready by remember(text, base) { mutableStateOf(false) }
++        Text(
++            text, style = style.copy(fontSize = size), color = color, maxLines = 1, softWrap = false,
++            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
++            modifier = modifier.drawWithContent { if (ready) drawContent() },
++            onTextLayout = { r -> if (r.hasVisualOverflow && size.value > 8f) size = size * 0.9f else ready = true }
++        )
 +    }
 +
 +    @Composable
@@ -1580,10 +1598,10 @@ index 95319ae..5b391c9 100644
                              R.id.appsFragment,
 diff --git a/app/src/main/res/values/strings_page_layout.xml b/app/src/main/res/values/strings_page_layout.xml
 new file mode 100644
-index 0000000..5397afa
+index 0000000..89906e3
 --- /dev/null
 +++ b/app/src/main/res/values/strings_page_layout.xml
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,35 @@
 +<?xml version="1.0" encoding="utf-8"?>
 +<!-- inkOS-Patcher: page-layout patch. Kept out of strings.xml so upstream edits never conflict. -->
 +<resources>
@@ -1616,7 +1634,6 @@ index 0000000..5397afa
 +    <string name="favorites_editor_split_go">Split</string>
 +    <string name="favorites_editor_preview">Preview</string>
 +    <string name="favorites_editor_page_break">+ Page break</string>
-+    <string name="favorites_editor_hint">Tap an app to select it, then “+ Page break” starts a new page after it (up to %1$d pages). Drag a row by its ≡ or use ▲ ▼. Unticking leaves an empty slot. Nothing is kept until Save.</string>
 +    <string name="favorites_editor_preview_title">Preview · page %1$d of %2$d · tap to close</string>
 +    <string name="desc_home_pages_num_custom">Your own split per page is set in Edit Favorites; changing this goes back to an even split.</string>
 +</resources>
