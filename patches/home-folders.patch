@@ -1,4 +1,4 @@
-From 911d1fb91e6c48966e30cfdf54b9e425f42433f1 Mon Sep 17 00:00:00 2001
+From 9388bc7555cca08a3e02aecc98e3e80e8ba09650 Mon Sep 17 00:00:00 2001
 From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
 Date: Tue, 1 Dec 2026 19:49:07 +0000
 Subject: [PATCH] Home: folders in home slots, tap or hold-and-drag
@@ -64,6 +64,9 @@ The folder settings fold under "Folders ✦" (collapsed by default, under
 "Apps on Home Screen"; its value shows Marker · Hold); open, they sit one
 level deeper.
 
+favoritesItems, picked and openEditor are @Keep @JvmStatic: page-layout's
+Edit Favorites calls them by name, which must survive R8 in release.
+
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01AeXNKivUGUg3askUMGJmzf
 ---
@@ -75,9 +78,9 @@ Claude-Session: https://claude.ai/code/session_01AeXNKivUGUg3askUMGJmzf
  .../github/gezimos/inkos/ui/compose/AppsUI.kt |    3 +-
  .../github/gezimos/inkos/ui/compose/HomeUI.kt |   14 +-
  .../inkos/ui/folders/HomeFolderRows.kt        |  192 +++
- .../gezimos/inkos/ui/folders/HomeFolders.kt   | 1301 +++++++++++++++++
+ .../gezimos/inkos/ui/folders/HomeFolders.kt   | 1318 +++++++++++++++++
  .../main/res/values/strings_home_folders.xml  |   69 +
- 10 files changed, 1584 insertions(+), 6 deletions(-)
+ 10 files changed, 1601 insertions(+), 6 deletions(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/folders/HomeFolderRows.kt
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/folders/HomeFolders.kt
  create mode 100644 app/src/main/res/values/strings_home_folders.xml
@@ -424,10 +427,10 @@ index 0000000..a94bd27
 +}
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/folders/HomeFolders.kt b/app/src/main/java/com/github/gezimos/inkos/ui/folders/HomeFolders.kt
 new file mode 100644
-index 0000000..14dd134
+index 0000000..925afa1
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/folders/HomeFolders.kt
-@@ -0,0 +1,1301 @@
+@@ -0,0 +1,1318 @@
 +package com.github.gezimos.inkos.ui.folders
 +
 +// inkOS-Patcher: home-folders patch.
@@ -575,6 +578,7 @@ index 0000000..14dd134
 +/** Draws one Home row exactly as Home does (HomeUI's own row code): app, selected, onClick, onLongClick. */
 +typealias FolderRowRenderer = @Composable (HomeAppUiState, Boolean, () -> Unit, () -> Unit) -> Unit
 +
++@androidx.annotation.Keep // page-layout's Edit Favorites calls favoritesItems, picked and openEditor by name
 +object HomeFolders {
 +    const val KEY = "HOME_FOLDERS"
 +
@@ -755,7 +759,22 @@ index 0000000..14dd134
 +    /** Set up when Home shows next: the folder just made with "New Folder". */
 +    private var pendingSetup: String? = null
 +
++    /**
++     * For page-layout's one-screen Edit Favorites (by reflection, so the patches build alone):
++     * "New Folder ✦" and every folder not in [selected], the editor's own unsaved slots.
++     */
++    @androidx.annotation.Keep @JvmStatic
++    fun favoritesItems(context: Context, selected: Collection<AppListItem>): List<AppListItem> = try {
++        val placed = selected.filter { isFolder(it.activityPackage) }.map { it.activityClass }.toSet()
++        listOf(slotItem(NEW_ID, context.getString(R.string.home_folders_default_name))
++            .copy(customLabel = context.getString(R.string.home_folders_picker_new))) +
++            readAll(context).filter { it.id !in placed }.map {
++                slotItem(it.id, it.name).copy(customLabel = context.getString(R.string.home_folders_picker_existing, it.name))
++            }
++    } catch (_: Exception) { emptyList() }
++
 +    /** MainViewModel stores what the home-slot picker returned: "New Folder" becomes a real folder here. */
++    @androidx.annotation.Keep @JvmStatic
 +    fun picked(context: Context, app: AppListItem): AppListItem {
 +        if (!isFolder(app.activityPackage)) return app
 +        if (app.activityClass != NEW_ID) return slotItem(app.activityClass, find(context, app.activityClass)?.name ?: app.activityLabel)
@@ -1454,6 +1473,7 @@ index 0000000..14dd134
 +    }
 +
 +    /** Opens the folder editor, after the drawer lock's unlock when it is locked. */
++    @androidx.annotation.Keep @JvmStatic
 +    fun openEditor(activity: Activity, folderId: String, untick: (() -> Unit)?) {
 +        val dialogs = ComposeDialogManager(activity, activity)
 +        PatcherLock.guard(dialogs) { activity.window.decorView.post { showEditor(activity, dialogs, folderId, untick) } }

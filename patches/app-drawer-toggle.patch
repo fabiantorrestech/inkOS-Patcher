@@ -1,5 +1,5 @@
-From 0bbd08ac5328e4e29fc1825aaa01de3f0db187bf Mon Sep 17 00:00:00 2001
-From: inkOS Patcher <inkos-patcher@example.invalid>
+From 1889d78aad8cabb8ecb965d47dd5455a465ad013 Mon Sep 17 00:00:00 2001
+From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
 Date: Fri, 20 Nov 2026 19:17:49 +0000
 Subject: [PATCH] Drawer: master On/Off switch for the app drawer, with a lock
  (inkOS-Patcher)
@@ -32,8 +32,13 @@ Other patches can lock things of their own with PatcherLock.challengeAny
 PatcherLock.setUp; a timed wait there runs on its own timer, so it never
 turns the App Drawer back on.
 
+The unlock setups are shared, so setting up again a method that a Tools
+pill uses (read by name from TOOLS_LIST) first asks that method's
+current unlock (a timed wait on its own timer,
+APP_DRAWER_LOCK_SETUP_WAIT_UNTIL); otherwise a new password would open
+the pill.
+
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01AeXNKn1J4RMNctKNJG3DJC
 Claude-Session: https://claude.ai/code/session_01AeXNKivUGUg3askUMGJmzf
 ---
  .../com/github/gezimos/inkos/MainActivity.kt  |   5 +-
@@ -44,11 +49,11 @@ Claude-Session: https://claude.ai/code/session_01AeXNKivUGUg3askUMGJmzf
  .../gezimos/inkos/ui/compose/GestureHelper.kt |   1 +
  .../inkos/ui/dialogs/ComposeDialogManager.kt  |   4 +-
  .../inkos/ui/lock/AppDrawerToggleRows.kt      |  52 +++
- .../gezimos/inkos/ui/lock/LockMethods.kt      | 303 ++++++++++++++++
- .../gezimos/inkos/ui/lock/LockSheets.kt       | 293 ++++++++++++++++
- .../gezimos/inkos/ui/lock/PatcherLock.kt      | 327 ++++++++++++++++++
- .../res/values/strings_app_drawer_toggle.xml  |  94 +++++
- 12 files changed, 1118 insertions(+), 3 deletions(-)
+ .../gezimos/inkos/ui/lock/LockMethods.kt      | 303 +++++++++++++++
+ .../gezimos/inkos/ui/lock/LockSheets.kt       | 293 ++++++++++++++
+ .../gezimos/inkos/ui/lock/PatcherLock.kt      | 358 ++++++++++++++++++
+ .../res/values/strings_app_drawer_toggle.xml  |  96 +++++
+ 12 files changed, 1151 insertions(+), 3 deletions(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/AppDrawerToggle.kt
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/lock/AppDrawerToggleRows.kt
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/lock/LockMethods.kt
@@ -863,10 +868,10 @@ index 0000000..11cd0ce
 +}
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/lock/PatcherLock.kt b/app/src/main/java/com/github/gezimos/inkos/ui/lock/PatcherLock.kt
 new file mode 100644
-index 0000000..d406b77
+index 0000000..0f52f2a
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/lock/PatcherLock.kt
-@@ -0,0 +1,327 @@
+@@ -0,0 +1,358 @@
 +package com.github.gezimos.inkos.ui.lock
 +
 +import android.content.Context
@@ -1063,8 +1068,39 @@ index 0000000..d406b77
 +    /** Runs each method's setup one after another; stops (nothing saved) if one is cancelled. */
 +    private fun setUpInOrder(host: LockHost, ms: List<LockMethod>, index: Int, onDone: (Boolean) -> Unit) {
 +        if (index >= ms.size) { onDone(true); return }
-+        ms[index].setup(host) { ok ->
++        guardedSetup(host, ms[index]) { ok ->
 +            if (ok) setUpInOrder(host, ms, index + 1, onDone) else onDone(false)
++        }
++    }
++
++    /** Timer for the timed wait that guards changing the wait's own setup ([guardedSetup]). */
++    private const val KEY_SETUP_WAIT = "APP_DRAWER_LOCK_SETUP_WAIT_UNTIL"
++
++    /**
++     * The method ids other locks use: Tools pills' locks in the current profile, read by name from
++     * TOOLS_LIST ("#pillflags ... lock=password,math") so this patch needs no other to build.
++     */
++    private fun idsInUseElsewhere(context: Context): Set<String> = try {
++        (prefs(context).getString("TOOLS_LIST", null) ?: "").lines()
++            .map { it.trim() }
++            .filter { it.startsWith("#pillflags ") }
++            .flatMap { line -> line.split(' ').filter { it.startsWith("lock=") }.flatMap { it.removePrefix("lock=").split(',') } }
++            .map { it.trim() }.filter { it.isNotEmpty() }.toSet()
++    } catch (_: Exception) { emptySet() }
++
++    /**
++     * [m]'s setup. The setup (password, sentence, code, wait length) is shared, so when another
++     * lock uses [m], a new setup would open that lock: its current unlock is asked first (a timed
++     * wait on its own timer, so it never turns the App Drawer on).
++     */
++    private fun guardedSetup(host: LockHost, m: LockMethod, onDone: (Boolean) -> Unit) {
++        val context = host.context
++        if (m.id !in idsInUseElsewhere(context)) { m.setup(host, onDone); return }
++        val then = { host.post { m.setup(host, onDone) } }
++        if (m === TimedLock) {
++            scopedWait(host, context.getString(R.string.patcher_lock_setup_label, context.getString(m.titleRes)), KEY_SETUP_WAIT, then)
++        } else {
++            m.challenge(host) { passed -> if (passed) then() else onDone(false) }
 +        }
 +    }
 +
@@ -1196,10 +1232,10 @@ index 0000000..d406b77
 +}
 diff --git a/app/src/main/res/values/strings_app_drawer_toggle.xml b/app/src/main/res/values/strings_app_drawer_toggle.xml
 new file mode 100644
-index 0000000..469d72b
+index 0000000..3d02a8d
 --- /dev/null
 +++ b/app/src/main/res/values/strings_app_drawer_toggle.xml
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,96 @@
 +<?xml version="1.0" encoding="utf-8"?>
 +<!-- inkOS-Patcher: app-drawer-toggle patch. Kept out of strings.xml so upstream edits never conflict. -->
 +<resources>
@@ -1293,6 +1329,8 @@ index 0000000..469d72b
 +    <string name="patcher_lock_choose_title">Unlock “%1$s”: pass any one</string>
 +    <string name="patcher_lock_wait_start">“%1$s” opens once %2$s have passed. Tap it again then. You can cancel the wait before.</string>
 +    <string name="patcher_lock_wait_running">“%1$s” opens in %2$s.</string>
++    <!-- A wait that guards changing the timed wait's own length while a Tools pill uses it. -->
++    <string name="patcher_lock_setup_label">Change %1$s</string>
 +</resources>
 -- 
 2.43.0

@@ -1,4 +1,4 @@
-From eb9a56c6866fe5ec65ace4db79b54252ac2e6d5e Mon Sep 17 00:00:00 2001
+From b8385a1e84dace0525252daaa091f8ad5540647d Mon Sep 17 00:00:00 2001
 From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
 Date: Fri, 20 Nov 2026 20:36:08 +0000
 Subject: [PATCH] Home: one-screen Edit Favorites with custom page sizes
@@ -33,22 +33,25 @@ Logic lives in ui/HomePageLayout.kt, ui/PageLayoutEditor.kt and
 ui/FavoritesEditor.kt; upstream files get small hooks only. Folder
 calls go through reflection so the patch builds without home-folders.
 
+Edit Favorites reopens after the activity is recreated (the overlay
+forgets a detached view).
+
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01AeXNKivUGUg3askUMGJmzf
 ---
  .../com/github/gezimos/inkos/data/Prefs.kt    |   5 +
  .../gezimos/inkos/helper/EditModeHelper.kt    |   6 +
  .../github/gezimos/inkos/ui/AppsFragment.kt   |   7 +-
- .../gezimos/inkos/ui/FavoritesEditor.kt       | 707 ++++++++++++++++++
+ .../gezimos/inkos/ui/FavoritesEditor.kt       | 710 ++++++++++++++++++
  .../github/gezimos/inkos/ui/HomeFragment.kt   |   7 +-
  .../github/gezimos/inkos/ui/HomePageLayout.kt | 191 +++++
- .../gezimos/inkos/ui/PageLayoutEditor.kt      | 416 +++++++++++
+ .../gezimos/inkos/ui/PageLayoutEditor.kt      | 416 ++++++++++
  .../gezimos/inkos/ui/SettingsFragment.kt      |   2 +-
  .../github/gezimos/inkos/ui/compose/AppsUI.kt |  25 +-
  .../github/gezimos/inkos/ui/compose/HomeUI.kt |   4 +-
  .../inkos/ui/compose/OnboardingScreen.kt      |   1 +
  .../main/res/values/strings_page_layout.xml   |  36 +
- 12 files changed, 1379 insertions(+), 28 deletions(-)
+ 12 files changed, 1382 insertions(+), 28 deletions(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/FavoritesEditor.kt
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/HomePageLayout.kt
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/PageLayoutEditor.kt
@@ -123,10 +126,10 @@ index 018da3d..9071bf3 100644
                                                  findNavController().popBackStack()
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/FavoritesEditor.kt b/app/src/main/java/com/github/gezimos/inkos/ui/FavoritesEditor.kt
 new file mode 100644
-index 0000000..8173a0f
+index 0000000..44db35c
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/FavoritesEditor.kt
-@@ -0,0 +1,707 @@
+@@ -0,0 +1,710 @@
 +package com.github.gezimos.inkos.ui
 +
 +// inkOS-Patcher: page-layout patch. "Edit Favorites" on one screen: picking the home apps and
@@ -261,7 +264,8 @@ index 0000000..8173a0f
 +    /** Opens the editor over the current screen; false (stock's list opens instead) if it can't. */
 +    fun open(activity: Activity?): Boolean {
 +        activity ?: return false
-+        if (view != null) return true
++        // A view left from an activity that was recreated (rotation, Home pressed) no longer counts.
++        if (view?.context === activity) return true
 +        val vm = viewModel(activity) ?: return false
 +        val root = activity.window.decorView.findViewById<ViewGroup>(android.R.id.content) ?: return false
 +        val isDark = Prefs(activity).appTheme == Constants.Theme.Dark
@@ -272,6 +276,10 @@ index 0000000..8173a0f
 +                Editor(activity, vm)
 +            }
 +        }
++        v.addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener {
++            override fun onViewAttachedToWindow(x: android.view.View) {}
++            override fun onViewDetachedFromWindow(x: android.view.View) { if (view === x) view = null }
++        })
 +        root.addView(v, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 +        view = v
 +        return true
@@ -279,26 +287,24 @@ index 0000000..8173a0f
 +
 +    // ---------------------------------------------------------------- home-folders, when it is in
 +
-+    private fun folders(): Any? = try { Class.forName(FOLDERS_CLASS).getField("INSTANCE").get(null) } catch (_: Throwable) { null }
++    // Static, @Keep methods of home-folders' HomeFolders (kept by name in release builds).
++    private fun folders(): Class<*>? = try { Class.forName(FOLDERS_CLASS) } catch (_: Throwable) { null }
 +
-+    /** New Folder ✦ and the folders not on Home (home-folders' own picker items), or nothing. */
++    /** New Folder ✦ and the folders not in [selected] (the editor's own slots), or nothing. */
 +    private fun folderItems(context: Context, selected: List<AppListItem>): List<AppListItem> = try {
-+        val f = folders() ?: throw IllegalStateException()
 +        @Suppress("UNCHECKED_CAST")
-+        f.javaClass.getMethod("pickerItems", Context::class.java, Constants.AppDrawerFlag::class.java, Collection::class.java)
-+            .invoke(f, context, Constants.AppDrawerFlag.SetHomeApp, selected) as List<AppListItem>
++        folders()!!.getMethod("favoritesItems", Context::class.java, Collection::class.java)
++            .invoke(null, context, selected) as List<AppListItem>
 +    } catch (_: Throwable) { emptyList() }
 +
 +    /** "New Folder" becomes a real folder (named and filled once Home shows); others pass through. */
 +    private fun realFolder(context: Context, app: AppListItem): AppListItem = try {
-+        val f = folders() ?: throw IllegalStateException()
-+        f.javaClass.getMethod("picked", Context::class.java, AppListItem::class.java).invoke(f, context, app) as AppListItem
++        folders()!!.getMethod("picked", Context::class.java, AppListItem::class.java).invoke(null, context, app) as AppListItem
 +    } catch (_: Throwable) { app }
 +
 +    /** Opens home-folders' folder editor for folder [id]; false when that patch is not in. */
 +    private fun editFolder(activity: Activity, id: String): Boolean = try {
-+        val f = folders() ?: throw IllegalStateException()
-+        f.javaClass.getMethod("openEditor", Activity::class.java, String::class.java, Function0::class.java).invoke(f, activity, id, null)
++        folders()!!.getMethod("openEditor", Activity::class.java, String::class.java, Function0::class.java).invoke(null, activity, id, null)
 +        true
 +    } catch (_: Throwable) { false }
 +

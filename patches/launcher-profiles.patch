@@ -1,5 +1,5 @@
-From f3f3fc34c39a8fe3bb43381226369ea20c94a0e9 Mon Sep 17 00:00:00 2001
-From: inkOS Patcher <inkos-patcher@example.invalid>
+From f8bd30e8c682fd62c8b5197ec7fe5a3d0ef1db00 Mon Sep 17 00:00:00 2001
+From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
 Date: Sun, 29 Nov 2026 16:51:58 -0600
 Subject: [PATCH] Launcher Profiles: scheduled launcher setups (inkOS-Patcher)
 MIME-Version: 1.0
@@ -39,18 +39,23 @@ Stored in the prefs file inkos_patcher_profiles (JSON written by hand).
 Sits on the app-drawer-toggle patch. Logic lives in ui/profiles/;
 upstream files get one-line hooks only.
 
+Lock setups go through PatcherLock.setUp (a method a Tools pill uses
+asks its unlock first); TOOLS_PILL_WAIT_* and the setup wait are shared
+device state, not part of a profile.
+
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01AeXNKivUGUg3askUMGJmzf
 ---
  .../gezimos/inkos/helper/EditModeHelper.kt    |   2 +
  .../github/gezimos/inkos/ui/HomeFragment.kt   |   1 +
  .../gezimos/inkos/ui/SettingsFragment.kt      |  22 +-
  .../inkos/ui/dialogs/ComposeDialogManager.kt  |   1 +
  .../inkos/ui/profiles/LauncherProfile.kt      | 190 +++++++++
- .../inkos/ui/profiles/LauncherProfiles.kt     | 294 +++++++++++++
- .../ui/profiles/LauncherProfilesScreens.kt    | 392 ++++++++++++++++++
+ .../inkos/ui/profiles/LauncherProfiles.kt     | 295 +++++++++++++
+ .../ui/profiles/LauncherProfilesScreens.kt    | 387 ++++++++++++++++++
  .../inkos/ui/profiles/ProfileSchedule.kt      |  70 ++++
  .../res/values/strings_launcher_profiles.xml  |  51 +++
- 9 files changed, 1020 insertions(+), 3 deletions(-)
+ 9 files changed, 1016 insertions(+), 3 deletions(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/profiles/LauncherProfile.kt
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/profiles/LauncherProfiles.kt
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/profiles/LauncherProfilesScreens.kt
@@ -376,10 +381,10 @@ index 0000000..4b5a744
 +}
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/profiles/LauncherProfiles.kt b/app/src/main/java/com/github/gezimos/inkos/ui/profiles/LauncherProfiles.kt
 new file mode 100644
-index 0000000..c10e898
+index 0000000..ddd61dd
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/profiles/LauncherProfiles.kt
-@@ -0,0 +1,294 @@
+@@ -0,0 +1,295 @@
 +package com.github.gezimos.inkos.ui.profiles
 +
 +import android.app.Activity
@@ -430,9 +435,10 @@ index 0000000..c10e898
 +        Constants.PrefKeys.ANDROID_WIDGET_ID,
 +        PatcherLock.KEY_WAIT_UNTIL, "APP_DRAWER_LOCK_PASSWORD", "APP_DRAWER_LOCK_WAIT_MINUTES",
 +        "APP_DRAWER_LOCK_SENTENCE", "APP_DRAWER_LOCK_MATH_COUNT", "APP_DRAWER_LOCK_MATH_LEVEL",
-+        "APP_DRAWER_LOCK_QR"
++        "APP_DRAWER_LOCK_QR", "APP_DRAWER_LOCK_SETUP_WAIT_UNTIL"
 +    )
-+    private val SHARED_PREFIXES = listOf("tooltip_")
++    /** tooltip_*: seen hints. TOOLS_PILL_WAIT_*: a Tools pill's running timed wait (tools-list). */
++    private val SHARED_PREFIXES = listOf("tooltip_", "TOOLS_PILL_WAIT_")
 +
 +    /** Whether [key] belongs to the profile (true for every setting but [SHARED_KEYS]). */
 +    fun isProfileKey(key: String): Boolean =
@@ -676,10 +682,10 @@ index 0000000..c10e898
 +}
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/profiles/LauncherProfilesScreens.kt b/app/src/main/java/com/github/gezimos/inkos/ui/profiles/LauncherProfilesScreens.kt
 new file mode 100644
-index 0000000..2777563
+index 0000000..f22040f
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/profiles/LauncherProfilesScreens.kt
-@@ -0,0 +1,392 @@
+@@ -0,0 +1,387 @@
 +package com.github.gezimos.inkos.ui.profiles
 +
 +import android.content.Context
@@ -877,7 +883,8 @@ index 0000000..2777563
 +                onSave = { picked ->
 +                    close()
 +                    val chosen = methods.filterIndexed { i, _ -> i in picked }
-+                    setUpInOrder(host, chosen.filter { it.id !in current }, 0) { ok ->
++                    // Through PatcherLock: a method a Tools pill uses asks its current unlock first.
++                    PatcherLock.setUp(dialogs, chosen.filter { it.id !in current }) { ok ->
 +                        if (ok) LauncherProfiles.setLockIds(context, id, chosen.map { it.id })
 +                        refresh()
 +                        showProfile(dialogs, id)
@@ -886,12 +893,6 @@ index 0000000..2777563
 +                close = close
 +            )
 +        }
-+    }
-+
-+    /** Runs each method's setup one after another; stops if one is cancelled. */
-+    private fun setUpInOrder(host: LockHost, ms: List<LockMethod>, index: Int, onDone: (Boolean) -> Unit) {
-+        if (index >= ms.size) { onDone(true); return }
-+        ms[index].setup(host) { ok -> if (ok) setUpInOrder(host, ms, index + 1, onDone) else onDone(false) }
 +    }
 +
 +    private fun locksSummary(context: Context, ids: List<String>): String {

@@ -1,4 +1,4 @@
-From f900919b091a6eea67eef5ed8e1082ec74187756 Mon Sep 17 00:00:00 2001
+From c7c1649887cfb00deefa68bffa1f5c7ffd1e5d95 Mon Sep 17 00:00:00 2001
 From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 19:10:10 +0000
 Subject: [PATCH] Tools: named pills of set-aside apps on a gesture or the
@@ -64,6 +64,10 @@ Sits on app-drawer-toggle (PatcherLock). Logic in ui/tools/; upstream
 files get one-line hooks: Constants, GestureHelper, HomeUI,
 SettingsFragment.
 
+Preview only shows the lists of pills open in the editor; adding a
+method to a locked pill also asks its unlock; Edit Tools reopens after
+the activity is recreated; the pill row scrolls to a new pill.
+
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01AeXNKivUGUg3askUMGJmzf
 ---
@@ -72,11 +76,11 @@ Claude-Session: https://claude.ai/code/session_01AeXNKivUGUg3askUMGJmzf
  .../gezimos/inkos/ui/compose/GestureHelper.kt |   1 +
  .../github/gezimos/inkos/ui/compose/HomeUI.kt |   1 +
  .../gezimos/inkos/ui/tools/ToolsDots.kt       | 344 ++++++++
- .../gezimos/inkos/ui/tools/ToolsEditor.kt     | 771 +++++++++++++++++
- .../gezimos/inkos/ui/tools/ToolsList.kt       | 814 ++++++++++++++++++
- .../gezimos/inkos/ui/tools/ToolsPillLocks.kt  | 205 +++++
+ .../gezimos/inkos/ui/tools/ToolsEditor.kt     | 776 +++++++++++++++++
+ .../gezimos/inkos/ui/tools/ToolsList.kt       | 820 ++++++++++++++++++
+ .../gezimos/inkos/ui/tools/ToolsPillLocks.kt  | 206 +++++
  .../main/res/values/strings_tools_list.xml    | 103 +++
- 9 files changed, 2246 insertions(+), 2 deletions(-)
+ 9 files changed, 2258 insertions(+), 2 deletions(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsDots.kt
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsEditor.kt
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
@@ -509,10 +513,10 @@ index 0000000..10d5173
 +}
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsEditor.kt b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsEditor.kt
 new file mode 100644
-index 0000000..b906b99
+index 0000000..8e89235
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsEditor.kt
-@@ -0,0 +1,771 @@
+@@ -0,0 +1,776 @@
 +package com.github.gezimos.inkos.ui.tools
 +
 +// inkOS-Patcher: tools-list patch. "Edit Tools ✦": one full-screen page for all the pills.
@@ -641,7 +645,8 @@ index 0000000..b906b99
 +
 +    /** Opens the editor over the current screen (the caller has passed PatcherLock.guard). */
 +    fun open(activity: Activity) {
-+        if (view != null) return
++        // A view left from an activity that was recreated (rotation, Home pressed) no longer counts.
++        if (view?.context === activity) return
 +        val vm = ToolsList.viewModel(activity) ?: return
 +        val root = activity.window.decorView.findViewById<ViewGroup>(android.R.id.content) ?: return
 +        val isDark = Prefs(activity).appTheme == Constants.Theme.Dark
@@ -652,6 +657,10 @@ index 0000000..b906b99
 +                Editor(activity, vm)
 +            }
 +        }
++        v.addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener {
++            override fun onViewAttachedToWindow(x: android.view.View) {}
++            override fun onViewDetachedFromWindow(x: android.view.View) { if (view === x) view = null }
++        })
 +        root.addView(v, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 +        view = v
 +    }
@@ -863,7 +872,7 @@ index 0000000..b906b99
 +                    }
 +                }
 +                ToolsPillLocks.SheetButton(stringResource(R.string.tools_editor_preview), filled = true, modifier = Modifier.weight(1f)) {
-+                    ToolsList.showCard(activity, pills.map { it.toPill() }, current)
++                    ToolsList.showCard(activity, pills.map { it.toPill() }, current, pills.indices.filter { pills[it] in open }.toSet())
 +                }
 +                ToolsPillLocks.SheetButton(stringResource(R.string.tools_editor_page_break), filled = false, modifier = Modifier.weight(1.3f),
 +                    enabled = pageButtons) {
@@ -1286,10 +1295,10 @@ index 0000000..b906b99
 +}
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
 new file mode 100644
-index 0000000..7d3b470
+index 0000000..e27309e
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
-@@ -0,0 +1,814 @@
+@@ -0,0 +1,820 @@
 +package com.github.gezimos.inkos.ui.tools
 +
 +// inkOS-Patcher: tools-list patch.
@@ -1668,9 +1677,10 @@ index 0000000..7d3b470
 +
 +    /**
 +     * Shows the card. [preview]: the editor's unsaved pills, opened on pill [startPill]; nothing
-+     * launches and locks are not asked (it only shows how the card will look).
++     * launches. Only the pills at [previewOpen] (open in the editor) show their tools without an
++     * unlock, so a preview never shows a locked pill's list.
 +     */
-+    internal fun showCard(activity: Activity, preview: List<Pill>?, startPill: Int) {
++    internal fun showCard(activity: Activity, preview: List<Pill>?, startPill: Int, previewOpen: Set<Int> = emptySet()) {
 +        closeCardNow()
 +        val vm = viewModel(activity) ?: return
 +        val root = activity.window.decorView.findViewById<ViewGroup>(android.R.id.content) ?: return
@@ -1699,7 +1709,7 @@ index 0000000..7d3b470
 +                            .navigationBarsPadding()
 +                            .padding(horizontal = 20.dp, vertical = 14.dp)
 +                    ) {
-+                        CardContent(activity, vm, pills, preview != null, startPill)
++                        CardContent(activity, vm, pills, preview != null, startPill, previewOpen)
 +                    }
 +                }
 +            }
@@ -1723,9 +1733,10 @@ index 0000000..7d3b470
 +    }
 +
 +    @Composable
-+    private fun CardContent(activity: Activity, vm: MainViewModel, all: List<Pill>, preview: Boolean, startPill: Int) {
++    private fun CardContent(activity: Activity, vm: MainViewModel, all: List<Pill>, preview: Boolean, startPill: Int, previewOpen: Set<Int>) {
 +        // Hidden pills are not on the card (in a preview the pill being edited shows even if hidden).
-+        val pills = remember { all.filterIndexed { i, p -> !p.hidden || (preview && i == startPill) } }
++        val shown = remember { all.indices.filter { i -> !all[i].hidden || (preview && i == startPill) } }
++        val pills = remember { shown.map { all[it] } }
 +        // One seed per opening: a random page keeps its order while the card is open.
 +        val seed = remember { System.nanoTime() }
 +        val appsFlow = remember { vm.getAppList(includeHiddenApps = true, flag = null) }
@@ -1735,7 +1746,7 @@ index 0000000..7d3b470
 +        val byEntry = remember(apps) { candidates(activity, apps).associateBy { entryOf(activity, it) } }
 +        val dots = remember { ToolsDots.read(activity) }
 +        val unlocked = remember { mutableStateListOf<Int>() }
-+        fun isOpen(i: Int) = preview || !pills[i].locked || i in unlocked
++        fun isOpen(i: Int) = !pills[i].locked || i in unlocked || (preview && shown[i] in previewOpen)
 +
 +        if (pills.isEmpty()) {
 +            SheetTitle(stringResource(R.string.tools_list_title))
@@ -1744,7 +1755,7 @@ index 0000000..7d3b470
 +        }
 +        // Opens on the first pill (in a preview: the one being edited), the first one not locked.
 +        val first = remember {
-+            if (preview) pills.indexOf(all.getOrNull(startPill)).coerceAtLeast(0)
++            if (preview) shown.indexOf(startPill).coerceAtLeast(0)
 +            else pills.indices.firstOrNull { !pills[it].locked } ?: 0
 +        }
 +        var current by remember { mutableIntStateOf(first) }
@@ -1829,9 +1840,10 @@ index 0000000..7d3b470
 +        outlinedArrows: Boolean, trailing: (@Composable () -> Unit)? = null
 +    ) {
 +        val scroll = rememberScrollState()
-+        val spans = remember { HashMap<Int, Pair<Int, Int>>() }
++        // State, so a chip laid out after it was picked (a new pill) still scrolls into view.
++        val spans = remember { androidx.compose.runtime.mutableStateMapOf<Int, Pair<Int, Int>>() }
 +        var viewport by remember { mutableIntStateOf(0) }
-+        LaunchedEffect(current, viewport) {
++        LaunchedEffect(current, viewport, spans[current]) {
 +            val (x, w) = spans[current] ?: return@LaunchedEffect
 +            if (x < scroll.value) scroll.scrollTo(x)
 +            else if (x + w > scroll.value + viewport) scroll.scrollTo(x + w - viewport)
@@ -1850,7 +1862,10 @@ index 0000000..7d3b470
 +                names.forEachIndexed { i, name ->
 +                    PillChip(
 +                        name = name, selected = i == current, locked = lockedAt(i), hidden = hiddenAt(i),
-+                        modifier = Modifier.onGloballyPositioned { spans[i] = it.positionInParent().x.toInt() to it.size.width }
++                        modifier = Modifier.onGloballyPositioned {
++                            val span = it.positionInParent().x.toInt() to it.size.width
++                            if (spans[i] != span) spans[i] = span
++                        }
 +                    ) { onPick(i) }
 +                }
 +            }
@@ -2106,10 +2121,10 @@ index 0000000..7d3b470
 +}
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsPillLocks.kt b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsPillLocks.kt
 new file mode 100644
-index 0000000..280c058
+index 0000000..8556006
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsPillLocks.kt
-@@ -0,0 +1,205 @@
+@@ -0,0 +1,206 @@
 +package com.github.gezimos.inkos.ui.tools
 +
 +// inkOS-Patcher: tools-list patch. Locking and hiding single Tools pills.
@@ -2225,7 +2240,8 @@ index 0000000..280c058
 +
 +    private fun apply(dialogs: ComposeDialogManager, pill: ToolsList.Pill, newIds: List<String>, newHidden: Boolean, onResult: (ToolsList.Pill) -> Unit) {
 +        val activity = dialogs.activity
-+        val looser = pill.lockIds.any { it !in newIds } || (pill.hidden && !newHidden)
++        // Any one ticked method opens the pill, so on a locked pill every change (one added too) is looser.
++        val looser = (pill.locked && newIds.toSet() != pill.lockIds.toSet()) || (pill.hidden && !newHidden)
 +        val added = newIds.filter { it !in pill.lockIds && needsSetup(activity, it) }
 +        val finish = {
 +            val setUp = { onResult(pill.copy(lockIds = newIds, hidden = newHidden)) }

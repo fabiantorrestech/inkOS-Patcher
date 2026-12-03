@@ -1,4 +1,4 @@
-From fe6aa772803008ab0c01c3529c76315be4b27817 Mon Sep 17 00:00:00 2001
+From 476fce648e715db0c3fe627d08c8fe1b3f42f439 Mon Sep 17 00:00:00 2001
 From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
 Date: Fri, 20 Nov 2026 20:44:34 +0000
 Subject: [PATCH] Backup: keep patcher settings in a vanilla-safe section
@@ -33,20 +33,23 @@ The real slot values (APP_NAME_n, APP_PACKAGE_n, APP_ACTIVITY_n,
 APP_USER_n, APP_SHORTCUT_ID_n) go under "overrides", so the patched
 importer restores the folders exactly. HOME_FOLDERS is read as text.
 
+Running waits (APP_DRAWER_LOCK_SETUP_WAIT_UNTIL, TOOLS_PILL_WAIT_*) are
+not backed up.
+
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01AeXNKivUGUg3askUMGJmzf
 ---
- .../gezimos/inkos/data/PatcherBackup.kt       | 352 ++++++++++++++++++
+ .../gezimos/inkos/data/PatcherBackup.kt       | 356 ++++++++++++++++++
  .../com/github/gezimos/inkos/data/Prefs.kt    |   5 +-
- 2 files changed, 356 insertions(+), 1 deletion(-)
+ 2 files changed, 360 insertions(+), 1 deletion(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/data/PatcherBackup.kt
 
 diff --git a/app/src/main/java/com/github/gezimos/inkos/data/PatcherBackup.kt b/app/src/main/java/com/github/gezimos/inkos/data/PatcherBackup.kt
 new file mode 100644
-index 0000000..2b324ee
+index 0000000..f929121
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/data/PatcherBackup.kt
-@@ -0,0 +1,352 @@
+@@ -0,0 +1,356 @@
 +package com.github.gezimos.inkos.data
 +
 +import android.content.Context
@@ -140,7 +143,10 @@ index 0000000..2b324ee
 +    )
 +
 +    /** Patcher settings that are state, not settings: never written to a backup. */
-+    private val DROP_KEYS: Set<String> = setOf("APP_DRAWER_LOCK_WAIT_UNTIL")
++    private val DROP_KEYS: Set<String> = setOf("APP_DRAWER_LOCK_WAIT_UNTIL", "APP_DRAWER_LOCK_SETUP_WAIT_UNTIL")
++
++    /** Running timers by prefix: a Tools pill's timed wait (tools-list). */
++    private val DROP_PREFIXES = listOf("TOOLS_PILL_WAIT_")
 +
 +    /** The launcher-profiles prefs file and the entries a full backup keeps, with their type. */
 +    private const val PROFILES_FILE = "inkos_patcher_profiles"
@@ -178,6 +184,7 @@ index 0000000..2b324ee
 +    fun wrapBackup(all: MutableMap<String, Any?>, context: Context) {
 +        try {
 +            DROP_KEYS.forEach { all.remove(it) }
++            all.keys.filter { k -> DROP_PREFIXES.any { k.startsWith(it) } }.forEach { all.remove(it) }
 +            var section = buildSection(source = all, keys = PATCHER_KEYS.keys, target = all)
 +            val slots = unpackFolders(all, context)
 +            if (slots.isNotEmpty()) {
