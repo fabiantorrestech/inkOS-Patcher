@@ -1,4 +1,4 @@
-From c7c1649887cfb00deefa68bffa1f5c7ffd1e5d95 Mon Sep 17 00:00:00 2001
+From 39319b3ebc0769fbe7432dcc3bccb7a391e056d2 Mon Sep 17 00:00:00 2001
 From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 19:10:10 +0000
 Subject: [PATCH] Tools: named pills of set-aside apps on a gesture or the
@@ -31,7 +31,7 @@ Card
   open until the card closes. Arrows and swipes skip locked pills.
   Hidden pills are not on the card.
 
-Edit Tools ✦ (one full-screen page, behind PatcherLock.guard)
+Edit Tools ✦ (one full-screen page)
 - PILLS box: the pills and "+"; "Move:" ◀ Move / Move ▶; "Actions:"
   Rename, Delete (asks; the last pill stays), Hide/Show, Lock (the pill
   lock sheet).
@@ -68,6 +68,19 @@ Preview only shows the lists of pills open in the editor; adding a
 method to a locked pill also asks its unlock; Edit Tools reopens after
 the activity is recreated; the pill row scrolls to a new pill.
 
+Separate locks: Tools never asks for the App Drawer's unlock (Edit
+Tools, Pill Locks, showing a hidden pill). A pill is protected only by
+its own lock; loosening a locked pill asks its unlock.
+
+Essentials preset (ui/tools/ToolsEssentials.kt): Phone, Messages,
+Contacts, Camera, Clock, Calendar, Calculator, Settings, Maps and
+Gallery, found by Android role (default dialer, default SMS app,
+CATEGORY_APP_* selectors, ACTION_SHOW_ALARMS, ...; with no default a
+system app among the handlers), as each app's launcher activity. The
+first use of Tools (no TOOLS_LIST key at all) starts with an
+"Essentials" pill, one A-Z page; Edit Tools' Unchecked tab has
+"+ Essentials (n)" adding the ones the pill is missing.
+
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01AeXNKivUGUg3askUMGJmzf
 ---
@@ -76,13 +89,15 @@ Claude-Session: https://claude.ai/code/session_01AeXNKivUGUg3askUMGJmzf
  .../gezimos/inkos/ui/compose/GestureHelper.kt |   1 +
  .../github/gezimos/inkos/ui/compose/HomeUI.kt |   1 +
  .../gezimos/inkos/ui/tools/ToolsDots.kt       | 344 ++++++++
- .../gezimos/inkos/ui/tools/ToolsEditor.kt     | 776 +++++++++++++++++
- .../gezimos/inkos/ui/tools/ToolsList.kt       | 820 ++++++++++++++++++
- .../gezimos/inkos/ui/tools/ToolsPillLocks.kt  | 206 +++++
- .../main/res/values/strings_tools_list.xml    | 103 +++
- 9 files changed, 2258 insertions(+), 2 deletions(-)
+ .../gezimos/inkos/ui/tools/ToolsEditor.kt     | 800 +++++++++++++++++
+ .../gezimos/inkos/ui/tools/ToolsEssentials.kt |  91 ++
+ .../gezimos/inkos/ui/tools/ToolsList.kt       | 832 ++++++++++++++++++
+ .../gezimos/inkos/ui/tools/ToolsPillLocks.kt  | 204 +++++
+ .../main/res/values/strings_tools_list.xml    | 105 +++
+ 10 files changed, 2385 insertions(+), 2 deletions(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsDots.kt
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsEditor.kt
+ create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsEssentials.kt
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsPillLocks.kt
  create mode 100644 app/src/main/res/values/strings_tools_list.xml
@@ -513,10 +528,10 @@ index 0000000..10d5173
 +}
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsEditor.kt b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsEditor.kt
 new file mode 100644
-index 0000000..8e89235
+index 0000000..6f8138c
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsEditor.kt
-@@ -0,0 +1,776 @@
+@@ -0,0 +1,800 @@
 +package com.github.gezimos.inkos.ui.tools
 +
 +// inkOS-Patcher: tools-list patch. "Edit Tools ✦": one full-screen page for all the pills.
@@ -643,7 +658,7 @@ index 0000000..8e89235
 +        v.post { (v.parent as? ViewGroup)?.removeView(v) }
 +    }
 +
-+    /** Opens the editor over the current screen (the caller has passed PatcherLock.guard). */
++    /** Opens the editor over the current screen. Locked pills ask their own unlock inside it. */
 +    fun open(activity: Activity) {
 +        // A view left from an activity that was recreated (rotation, Home pressed) no longer counts.
 +        if (view?.context === activity) return
@@ -685,6 +700,7 @@ index 0000000..8e89235
 +        val apps by appsFlow.collectAsState()
 +        val all = remember(apps) { ToolsList.candidates(activity, apps) }
 +        val labels = remember(all) { all.associate { ToolsList.entryOf(activity, it) to it.label } }
++        val essentials = remember { try { ToolsEssentials.entries(activity) } catch (_: Exception) { emptyList() } }
 +        val latestLabels by rememberUpdatedState(labels)
 +        fun label(e: Entry) = latestLabels[e] ?: e.packageName
 +        val maxPerPage = ToolsList.perPage(ToolsList.rememberHomeLook())
@@ -787,9 +803,9 @@ index 0000000..8e89235
 +                    SmallButton(stringResource(if (pill?.hidden == true) R.string.tools_editor_show else R.string.tools_editor_hide), pill != null && pillOpen) {
 +                        val p = pill ?: return@SmallButton
 +                        if (!p.hidden) p.hidden = true
-+                        // Showing a hidden pill again asks first: its own unlock, or the drawer lock's guard.
++                        // Showing a hidden pill again asks its own unlock when it has one.
 +                        else if (p.lockIds.isNotEmpty()) ToolsList.unlock(activity, p.toPill()) { p.hidden = false }
-+                        else PatcherLock.guard(dialogs) { p.hidden = false }
++                        else p.hidden = false
 +                    }
 +                    SmallButton(stringResource(R.string.tools_editor_lock), pill != null && pillOpen) {
 +                        val p = pill ?: return@SmallButton
@@ -827,6 +843,15 @@ index 0000000..8e89235
 +                        checkedTab -> CheckedList(pill, maxPerPage, rowHeight, rowPx, selected, { selected = it }, labels, ::label)
 +                        else -> {
 +                            if (apps.isEmpty()) Note(stringResource(R.string.tools_list_loading))
++                            // "+ Essentials (n)": the preset apps this pill does not have yet.
++                            val toAdd = ToolsEssentials.missing(essentials, pill.rows.map { it.item })
++                            if (toAdd.isNotEmpty()) {
++                                AddEssentialsLine(stringResource(R.string.tools_editor_add_essentials, toAdd.size)) {
++                                    toAdd.forEach { pill.rows.add(Line(newId(), it)) }
++                                    Ops(pill, ::label).sortAlphaPages()
++                                    ToolsList.tick()
++                                }
++                            }
 +                            for (app in others) {
 +                                val entry = ToolsList.entryOf(activity, app)
 +                                key("add", entry) {
@@ -1205,6 +1230,20 @@ index 0000000..8e89235
 +        ) { Text(label, style = SettingsTheme.typography.body, color = color, maxLines = 1) }
 +    }
 +
++    /** Edit Tools' "+ Essentials (n)" row, at the top of the Unchecked tab, under a line. */
++    @Composable
++    private fun AddEssentialsLine(text: String, onClick: () -> Unit) {
++        val color = Theme.colors.text
++        Column(modifier = Modifier.fillMaxWidth()) {
++            Text(text, style = SettingsTheme.typography.item, color = color,
++                modifier = Modifier
++                    .fillMaxWidth()
++                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onClick() }
++                    .padding(vertical = 12.dp))
++            Box(Modifier.fillMaxWidth().padding(bottom = 6.dp).height(1.dp).background(color.copy(alpha = 0.3f)))
++        }
++    }
++
 +    @Composable
 +    private fun CheckLine(text: String, checked: Boolean, height: Dp, onClick: () -> Unit) {
 +        Row(
@@ -1293,12 +1332,109 @@ index 0000000..8e89235
 +        Text(text, style = SettingsTheme.typography.item, color = Theme.colors.text.copy(alpha = 0.7f), modifier = Modifier.padding(vertical = 8.dp))
 +    }
 +}
+diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsEssentials.kt b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsEssentials.kt
+new file mode 100644
+index 0000000..8fbcf2d
+--- /dev/null
++++ b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsEssentials.kt
+@@ -0,0 +1,91 @@
++package com.github.gezimos.inkos.ui.tools
++
++// inkOS-Patcher: tools-list patch. The "Essentials" preset: the phone's own everyday apps (Phone,
++// Messages, Contacts, Camera, Clock, Calendar, Calculator, Settings, Maps, Gallery), found by
++// their Android role (the default dialer, the default SMS app, the app that handles "show alarms",
++// ...) rather than by package name, so it works on any phone. An app the phone does not have is
++// left out. Used once, when Tools is first used (no saved list at all: ToolsList.readPills), and
++// by Edit Tools' "+ Essentials" row, which adds the ones a pill is missing.
++
++import android.content.Context
++import android.content.Intent
++import android.content.pm.ApplicationInfo
++import android.content.pm.LauncherApps
++import android.content.pm.PackageManager
++import android.net.Uri
++import android.os.Process
++import android.os.UserManager
++import android.provider.AlarmClock
++import android.provider.MediaStore
++import android.provider.Settings
++import android.provider.Telephony
++import android.telecom.TelecomManager
++import com.github.gezimos.inkos.R
++
++object ToolsEssentials {
++
++    /** Each role's ways to find its app, tried in order: a known default first, then intents. */
++    private fun roles(context: Context): List<() -> String?> {
++        fun selector(category: String) = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, category)
++        fun handler(intent: Intent) = { handlerOf(context, intent) }
++        return listOf(
++            { defaultDialer(context) ?: handlerOf(context, Intent(Intent.ACTION_DIAL)) },
++            { defaultSms(context) ?: handlerOf(context, Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:"))) },
++            handler(selector(Intent.CATEGORY_APP_CONTACTS)),
++            handler(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)),
++            handler(Intent(AlarmClock.ACTION_SHOW_ALARMS)),
++            handler(selector(Intent.CATEGORY_APP_CALENDAR)),
++            handler(selector(Intent.CATEGORY_APP_CALCULATOR)),
++            handler(Intent(Settings.ACTION_SETTINGS)),
++            { handlerOf(context, selector(Intent.CATEGORY_APP_MAPS)) ?: handlerOf(context, Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0"))) },
++            handler(selector(Intent.CATEGORY_APP_GALLERY)),
++        )
++    }
++
++    private fun defaultDialer(context: Context): String? = try {
++        (context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager)?.defaultDialerPackage
++    } catch (_: Exception) { null }
++
++    private fun defaultSms(context: Context): String? = try {
++        Telephony.Sms.getDefaultSmsPackage(context)
++    } catch (_: Exception) { null }
++
++    /**
++     * The package that handles [intent]: the default when there is one; with no default (Android's
++     * chooser answers) a system app among the matches, else the first match.
++     */
++    private fun handlerOf(context: Context, intent: Intent): String? = try {
++        val pm = context.packageManager
++        val default = pm.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
++        if (default != null && default != "android") default
++        else {
++            val all = pm.queryIntentActivities(intent, 0).mapNotNull { it.activityInfo }
++            (all.firstOrNull { (it.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0 } ?: all.firstOrNull())?.packageName
++        }
++    } catch (_: Exception) { null }
++
++    /** The preset as tools: each found app's launcher activity for this user, once, in role order. */
++    fun entries(context: Context): List<ToolsList.Entry> {
++        val launcher = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps ?: return emptyList()
++        val user = Process.myUserHandle()
++        val serial = try { (context.getSystemService(Context.USER_SERVICE) as UserManager).getSerialNumberForUser(user) } catch (_: Exception) { 0L }
++        val packages = roles(context).mapNotNull { find -> try { find() } catch (_: Exception) { null } }
++            .filter { it.isNotBlank() && it != context.packageName }
++        val found = packages.mapNotNull { pkg ->
++            try {
++                launcher.getActivityList(pkg, user).firstOrNull()?.componentName?.let { ToolsList.Entry(pkg, it.className, serial) }
++            } catch (_: Exception) { null }
++        }
++        return found.distinct()
++    }
++
++    /** The preset items [current] does not hold yet, in preset order (pure, for Edit Tools' "+ Essentials"). */
++    fun missing(preset: List<ToolsList.Entry>, current: Collection<ToolsList.Item>): List<ToolsList.Entry> {
++        val have = current.filterIsInstance<ToolsList.Entry>().toSet()
++        return preset.distinct().filter { it !in have }
++    }
++
++    /** A new "Essentials" pill: the preset on one A-Z page. */
++    fun pill(context: Context): ToolsList.Pill =
++        ToolsList.Pill(context.getString(R.string.tools_list_essentials), ToolsList.Stored(ToolsList.PageOrder.ALPHA, entries(context)))
++}
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
 new file mode 100644
-index 0000000..e27309e
+index 0000000..28d8cdf
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
-@@ -0,0 +1,820 @@
+@@ -0,0 +1,832 @@
 +package com.github.gezimos.inkos.ui.tools
 +
 +// inkOS-Patcher: tools-list patch.
@@ -1320,8 +1456,8 @@ index 0000000..e27309e
 +// methods ticked for that pill (the App Drawer lock's methods; their setup is shared). See
 +// ToolsPillLocks. Both are kept in TOOLS_LIST, so every launcher profile has its own.
 +// The list is edited in one full-screen page (ToolsEditor), from Settings > App Drawer, section
-+// "Tool Drawer ✦" (right under the App Drawer switch and its lock). Editing goes through
-+// PatcherLock.guard, so while the drawer is locked the tools cannot be changed without the unlock.
++// "Tool Drawer ✦" (right under the App Drawer switch and its lock). Tools has its own locks (one
++// per pill) and never asks for the App Drawer's unlock: the two locks are separate.
 +// Stored in the main prefs as [KEY], one line per item: "#pill <name>" starts a pill,
 +// "#pillflags hidden lock=password,math" sets its flags, "#first custom|shuffle" its first page's
 +// order, "#page", "#page custom" or "#page shuffle" a page break and the next page's order, and
@@ -1561,9 +1697,21 @@ index 0000000..e27309e
 +        return lines.joinToString("\n")
 +    }
 +
-+    /** The saved pills; at least one (an empty "Tools" pill when nothing is saved). */
++    /**
++     * The saved pills; at least one (an empty "Tools" pill when the saved list is empty). The very
++     * first time (no list saved at all, not even an empty one) Tools starts with the "Essentials"
++     * preset (ToolsEssentials) and saves it.
++     */
 +    fun readPills(context: Context): List<Pill> {
 +        val defaultName = context.getString(R.string.tools_list_default_pill)
++        val firstUse = try { !Prefs(context).sharedPrefs.contains(KEY) } catch (_: Exception) { false }
++        if (firstUse) {
++            val essentials = listOf(try { ToolsEssentials.pill(context) } catch (_: Exception) {
++                Pill(context.getString(R.string.tools_list_essentials), Stored(PageOrder.ALPHA, emptyList()))
++            })
++            try { Prefs(context).sharedPrefs.edit { putString(KEY, encodePills(essentials)) } } catch (_: Exception) {}
++            return essentials
++        }
 +        val raw = try { Prefs(context).sharedPrefs.getString(KEY, "") ?: "" } catch (_: Exception) { "" }
 +        return parsePills(raw, defaultName).ifEmpty { listOf(Pill(defaultName, Stored(PageOrder.ALPHA, emptyList()))) }
 +    }
@@ -2068,8 +2216,8 @@ index 0000000..e27309e
 +
 +    /**
 +     * Settings > App Drawer, right under the App Drawer switch and its lock: the "Tool Drawer ✦"
-+     * section. "Tools ✦" opens the card; under it "Edit Tools ✦" (the editor, behind
-+     * PatcherLock.guard), "Pill Locks ✦" (collapsible: lock or hide each pill), "Page Dots ✦"
++     * section. "Tools ✦" opens the card; under it "Edit Tools ✦" (the editor; locked pills
++     * ask their own unlock there), "Pill Locks ✦" (collapsible: lock or hide each pill), "Page Dots ✦"
 +     * (with its collapsible options) and "Page Arrows ✦".
 +     */
 +    @Composable
@@ -2087,7 +2235,7 @@ index 0000000..e27309e
 +                title = stringResource(R.string.tools_list_edit_row),
 +                option = stringResource(R.string.tools_list_pill_count, pillCount),
 +                description = stringResource(R.string.desc_tools_list_edit),
-+                fontSize = titleFontSize, onClick = { PatcherLock.guard(dialogs) { ToolsEditor.open(activity) } }
++                fontSize = titleFontSize, onClick = { ToolsEditor.open(activity) }
 +            )
 +        }
 +        ToolsPillLocks.SettingsRows(dialogs, titleFontSize, level = 1)
@@ -2121,10 +2269,10 @@ index 0000000..e27309e
 +}
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsPillLocks.kt b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsPillLocks.kt
 new file mode 100644
-index 0000000..8556006
+index 0000000..2ff5e5f
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsPillLocks.kt
-@@ -0,0 +1,206 @@
+@@ -0,0 +1,204 @@
 +package com.github.gezimos.inkos.ui.tools
 +
 +// inkOS-Patcher: tools-list patch. Locking and hiding single Tools pills.
@@ -2204,7 +2352,7 @@ index 0000000..8556006
 +    /**
 +     * The lock-and-hide sheet for [pill]: the unlock methods as checkboxes (any one opens it, none
 +     * = not locked) and "Hide this pill from the card". On Save, a looser setting first asks for
-+     * the pill's current unlock (or the drawer lock's guard when the pill had no lock), then any
++     * the pill's current unlock (nothing when it had no lock; the drawer lock is separate), then any
 +     * newly ticked method that was never set up gets its setup; then [onResult] gets the new pill.
 +     */
 +    fun edit(dialogs: ComposeDialogManager, pill: ToolsList.Pill, onResult: (ToolsList.Pill) -> Unit) {
@@ -2251,7 +2399,7 @@ index 0000000..8556006
 +        when {
 +            !looser -> finish()
 +            pill.locked -> ToolsList.unlock(activity, pill) { finish() }
-+            else -> PatcherLock.guard(dialogs) { finish() }
++            else -> finish() // no lock of its own: nothing to ask (the drawer lock is separate)
 +        }
 +    }
 +
@@ -2290,8 +2438,7 @@ index 0000000..8556006
 +
 +    /**
 +     * Settings > App Drawer > Tool Drawer: "Pill Locks ✦" (collapsed by default, summary "1 locked ·
-+     * 1 hidden") and, open, one row per pill with its state; a tap opens [edit] for it (through the
-+     * drawer lock's guard, like every Tools setting).
++     * 1 hidden") and, open, one row per pill with its state; a tap opens [edit] for it.
 +     */
 +    @Composable
 +    fun SettingsRows(dialogs: ComposeDialogManager, titleFontSize: TextUnit, level: Int) {
@@ -2315,15 +2462,14 @@ index 0000000..8556006
 +                    option = stateLabel(activity, pill),
 +                    fontSize = titleFontSize,
 +                    onClick = {
-+                        PatcherLock.guard(dialogs) {
-+                            edit(dialogs, pill) { updated ->
-+                                val all = ToolsList.readPills(activity).toMutableList()
-+                                if (index in all.indices && all[index].name == pill.name) {
-+                                    all[index] = updated
-+                                    ToolsList.writePills(activity, all)
-+                                }
-+                                version++
++                        // The pill's own lock guards loosening it (in apply); never the drawer's.
++                        edit(dialogs, pill) { updated ->
++                            val all = ToolsList.readPills(activity).toMutableList()
++                            if (index in all.indices && all[index].name == pill.name) {
++                                all[index] = updated
++                                ToolsList.writePills(activity, all)
 +                            }
++                            version++
 +                        }
 +                    }
 +                )
@@ -2333,10 +2479,10 @@ index 0000000..8556006
 +}
 diff --git a/app/src/main/res/values/strings_tools_list.xml b/app/src/main/res/values/strings_tools_list.xml
 new file mode 100644
-index 0000000..aa89770
+index 0000000..4276c7d
 --- /dev/null
 +++ b/app/src/main/res/values/strings_tools_list.xml
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,105 @@
 +<?xml version="1.0" encoding="utf-8"?>
 +<!-- inkOS-Patcher: tools-list patch. Kept out of strings.xml so upstream edits never conflict.
 +     The trailing star marks buttons added by inkOS-Patcher; the action name in gesture pickers
@@ -2390,7 +2536,9 @@ index 0000000..aa89770
 +    <string name="tools_editor_split_go">Split</string>
 +    <string name="tools_editor_preview">Preview</string>
 +    <string name="tools_editor_page_break">+ Page break</string>
-+    <string name="tools_editor_none">No tools in this pill yet. Tick some on the Unchecked tab.</string>
++    <string name="tools_editor_none">No tools in this pill yet. Tick some on the Unchecked tab, or use “+ Essentials” there.</string>
++    <string name="tools_list_essentials">Essentials</string>
++    <string name="tools_editor_add_essentials">+ Essentials (%1$d): phone, messages, contacts, camera, clock, calendar, calculator, settings, maps, gallery</string>
 +
 +    <!-- Pill Locks -->
 +    <string name="tools_pill_locks_title">Pill Locks ✦</string>
