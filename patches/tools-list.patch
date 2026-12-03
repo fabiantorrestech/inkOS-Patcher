@@ -1,4 +1,4 @@
-From a26a1148359ebccebe4c7d7235a667c273fbc087 Mon Sep 17 00:00:00 2001
+From 33a558cea42ee20866c0705c794dcfa4b127f2cf Mon Sep 17 00:00:00 2001
 From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 19:10:10 +0000
 Subject: [PATCH] Tools: named pills of set-aside apps on a gesture or the
@@ -18,14 +18,18 @@ Card
   opens and closes in one frame (a tool, tap outside, Back, leaving
   Home). Works while the App Drawer is Off, and for hidden apps.
 - With 2+ pills a pill row on top: the current pill filled, the others
-  faint outlines, plain ◀ ▶ to step; it always opens on the first pill
+  faint outlines (28% text, 20% outline), plain ◀ ▶ to step; it always opens on the first pill
   that is neither hidden nor locked.
-- Tools as plain labels in Home's font, size, caps and alignment. Pages,
+- Tools as plain labels in Home's font, size, caps and alignment, lined
+  up with Home's apps (Home's 32 dp edge, + 8 dp with text islands, kept
+  from the card's own position on screen). Pages,
   not scrolling: swipes flip in place like Home (Home's swipe threshold,
   a long swipe turns several pages), left/right changes pill, no
   animation (e-ink). Plain ▲ ▼ arrows ("Page Arrows ✦", default On) and
-  page dots ("Page Dots ✦": Side, Auto-hide, Fades To, Fade, Opacity,
-  Style, folded under "Dot Options ✦"; TOOLS_DOTS_* keys).
+  page dots ("Page Dots ✦": Auto-hide, Fades To, Fade, Opacity, Style,
+  folded under "Dot Options ✦"; TOOLS_DOTS_* keys). The dots sit at the
+  top right, left of ▲, in a row on a pill of the background colour, so
+  they never mix with a label under them; a tap turns the page.
 - A locked pill shows a lock mark; tapping it asks for its unlock (any
   one of the methods ticked for that pill; only those are offered),
   open until the card closes. Arrows and swipes skip locked pills.
@@ -92,13 +96,13 @@ Claude-Session: https://claude.ai/code/session_01AeXNKivUGUg3askUMGJmzf
  .../gezimos/inkos/ui/SettingsFragment.kt      |   1 +
  .../gezimos/inkos/ui/compose/GestureHelper.kt |   1 +
  .../github/gezimos/inkos/ui/compose/HomeUI.kt |   1 +
- .../gezimos/inkos/ui/tools/ToolsDots.kt       | 344 ++++++++
- .../gezimos/inkos/ui/tools/ToolsEditor.kt     | 809 +++++++++++++++++
+ .../gezimos/inkos/ui/tools/ToolsDots.kt       | 324 +++++++
+ .../gezimos/inkos/ui/tools/ToolsEditor.kt     | 809 ++++++++++++++++
  .../gezimos/inkos/ui/tools/ToolsEssentials.kt |  91 ++
- .../gezimos/inkos/ui/tools/ToolsList.kt       | 832 ++++++++++++++++++
+ .../gezimos/inkos/ui/tools/ToolsList.kt       | 869 ++++++++++++++++++
  .../gezimos/inkos/ui/tools/ToolsPillLocks.kt  | 227 +++++
- .../main/res/values/strings_tools_list.xml    | 103 +++
- 10 files changed, 2415 insertions(+), 2 deletions(-)
+ .../main/res/values/strings_tools_list.xml    |  98 ++
+ 10 files changed, 2427 insertions(+), 2 deletions(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsDots.kt
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsEditor.kt
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsEssentials.kt
@@ -182,17 +186,18 @@ index c82a0ba..0c15472 100644
              title = stringResource(R.string.inkos_settings),
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsDots.kt b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsDots.kt
 new file mode 100644
-index 0000000..10d5173
+index 0000000..ff74907
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsDots.kt
-@@ -0,0 +1,344 @@
+@@ -0,0 +1,324 @@
 +package com.github.gezimos.inkos.ui.tools
 +
 +// inkOS-Patcher: tools-list patch. The Tools card's page dots, with the same options as Home's
 +// page indicator (page-indicator-options patch), set in Settings > Home > Tool Drawer under
 +// "Page Dots ✦":
 +//   - Page Dots: show or hide them (a swipe and the hidden dots' place still turn the page).
-+//   - Side: Auto (away from the labels, as before), Left or Right.
++//   - They sit at the top right, left of ▲, on a background-colour pill (TOOLS_DOTS_SIDE is no
++//     longer used; kept so old backups and profiles stay readable).
 +//   - Auto-hide: Off or 1 / 2 / 5 / 10 s after the card opened or last turned a page, they fade:
 +//       Fades To: Nothing, 10-90%, or a custom percent; Fade: Smooth (in 250 / out 600 ms) or
 +//       Instant (one frame, for e-ink).
@@ -213,8 +218,7 @@ index 0000000..10d5173
 +import androidx.compose.foundation.interaction.MutableInteractionSource
 +import androidx.compose.foundation.layout.Arrangement
 +import androidx.compose.foundation.layout.Box
-+import androidx.compose.foundation.layout.Column
-+import androidx.compose.foundation.layout.fillMaxHeight
++import androidx.compose.foundation.layout.Row
 +import androidx.compose.foundation.layout.padding
 +import androidx.compose.foundation.layout.size
 +import androidx.compose.foundation.layout.width
@@ -291,17 +295,10 @@ index 0000000..10d5173
 +        )
 +    }
 +
-+    /** Whether the dots go at the start (left) of the card; [labelsAtEnd]: Home is right-aligned. */
-+    fun atStart(settings: Settings, labelsAtEnd: Boolean): Boolean = when (settings.side) {
-+        SIDE_LEFT -> true
-+        SIDE_RIGHT -> false
-+        else -> labelsAtEnd // away from the labels
-+    }
-+
 +    /**
 +     * The card's page dots: [count] pages, [current] lit; a tap goes to the next page ([onNext]).
-+     * Hidden dots keep their place, so the tap still works there. Auto-hide counts from the card
-+     * opening and from every page turn.
++     * Shown at the card's top right (ToolsList.PagedList); turned off, they are not drawn. Auto-hide
++     * counts from the card opening and from every page turn.
 +     */
 +    @Composable
 +    fun Dots(settings: Settings, count: Int, current: Int, onNext: () -> Unit) {
@@ -319,42 +316,43 @@ index 0000000..10d5173
 +            }
 +        }
 +        val color = Theme.colors.text
++        // A row on a pill of the background colour (black on a dark theme): whatever label runs
++        // under the top right corner of the card, the dots never mix with its text.
 +        Box(
 +            modifier = Modifier
-+                .width(28.dp)
-+                .fillMaxHeight()
-+                .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) { onNext() },
++                .graphicsLayer { this.alpha = alpha.value }
++                .background(Theme.colors.background, RoundedCornerShape(50))
++                .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) { onNext() }
++                .padding(horizontal = 10.dp, vertical = 8.dp),
 +            contentAlignment = Alignment.Center
 +        ) {
-+            Box(modifier = Modifier.graphicsLayer { this.alpha = alpha.value }) {
-+                when {
-+                    count > MAX_DOTS -> Text("${current + 1}/$count", style = SettingsTheme.typography.body,
-+                        color = color.copy(alpha = 0.5f), maxLines = 1)
-+                    settings.style == STYLE_PILL -> {
-+                        // android_shortcut_hub's widget-stack dots, standing up.
-+                        val base = 5.dp
-+                        val pill = RoundedCornerShape(50)
-+                        Column(
-+                            modifier = Modifier
-+                                .background(color.copy(alpha = 0.15f), pill)
-+                                .padding(horizontal = base * 4f / 6f, vertical = base * 7f / 6f),
-+                            verticalArrangement = Arrangement.spacedBy(base * 5f / 6f),
-+                            horizontalAlignment = Alignment.CenterHorizontally
-+                        ) {
-+                            repeat(count) { i ->
-+                                val active = i == current
-+                                Box(Modifier.size(width = base, height = if (active) base * 14f / 6f else base)
-+                                    .background(if (active) color else color.copy(alpha = 0.4f), pill))
-+                            }
-+                        }
-+                    }
-+                    else -> Column(
-+                        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
-+                        horizontalAlignment = Alignment.CenterHorizontally
++            when {
++                count > MAX_DOTS -> Text("${current + 1}/$count", style = SettingsTheme.typography.body,
++                    color = color.copy(alpha = 0.5f), maxLines = 1)
++                settings.style == STYLE_PILL -> {
++                    // android_shortcut_hub's widget-stack dots: the current page as a long pill.
++                    val base = 5.dp
++                    val pill = RoundedCornerShape(50)
++                    Row(
++                        modifier = Modifier
++                            .background(color.copy(alpha = 0.15f), pill)
++                            .padding(horizontal = base * 7f / 6f, vertical = base * 4f / 6f),
++                        horizontalArrangement = Arrangement.spacedBy(base * 5f / 6f),
++                        verticalAlignment = Alignment.CenterVertically
 +                    ) {
 +                        repeat(count) { i ->
-+                            Box(Modifier.size(5.dp).background(color.copy(alpha = if (i == current) 0.75f else 0.2f), CircleShape))
++                            val active = i == current
++                            Box(Modifier.size(width = if (active) base * 14f / 6f else base, height = base)
++                                .background(if (active) color else color.copy(alpha = 0.4f), pill))
 +                        }
++                    }
++                }
++                else -> Row(
++                    horizontalArrangement = Arrangement.spacedBy(6.dp),
++                    verticalAlignment = Alignment.CenterVertically
++                ) {
++                    repeat(count) { i ->
++                        Box(Modifier.size(6.dp).background(color.copy(alpha = if (i == current) 0.85f else 0.3f), CircleShape))
 +                    }
 +                }
 +            }
@@ -390,10 +388,7 @@ index 0000000..10d5173
 +        }
 +        // The six options fold into one row (collapsed by default) with a summary.
 +        var expanded by rememberSaveable { mutableStateOf(false) }
-+        val sideShort = listOf(stringResource(R.string.tools_dots_side_auto), stringResource(R.string.tools_dots_side_left),
-+            stringResource(R.string.tools_dots_side_right))
 +        val summary = listOf(
-+            sideShort.getOrElse(settings.side) { sideShort[0] },
 +            if (settings.autoHideSeconds == 0) stringResource(R.string.tools_dots_off) else stringResource(R.string.tools_dots_seconds, settings.autoHideSeconds),
 +            stringResource(if (settings.style == STYLE_PILL) R.string.tools_dots_style_pill else R.string.tools_dots_style_classic)
 +        ).joinToString(" · ")
@@ -405,17 +400,6 @@ index 0000000..10d5173
 +            ) { expanded = !expanded }
 +        }
 +        if (expanded && on) {
-+            val sideLabels = listOf(stringResource(R.string.tools_dots_side_auto), stringResource(R.string.tools_dots_side_left),
-+                stringResource(R.string.tools_dots_side_right))
-+            Indent(level + 2) {
-+                SettingsComposable.SettingsSelect(
-+                    title = stringResource(R.string.tools_dots_side_title),
-+                    option = sideLabels.getOrElse(settings.side) { sideLabels[0] },
-+                    description = stringResource(R.string.desc_tools_dots_side),
-+                    enabled = on, fontSize = titleFontSize,
-+                    onClick = { put(KEY_SIDE, (settings.side + 1) % sideLabels.size) }
-+                )
-+            }
 +            Indent(level + 2) {
 +                SettingsComposable.SettingsSelect(
 +                    title = stringResource(R.string.tools_dots_auto_hide_title),
@@ -1444,10 +1428,10 @@ index 0000000..8fbcf2d
 +}
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
 new file mode 100644
-index 0000000..28d8cdf
+index 0000000..b77b2a1
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/tools/ToolsList.kt
-@@ -0,0 +1,832 @@
+@@ -0,0 +1,869 @@
 +package com.github.gezimos.inkos.ui.tools
 +
 +// inkOS-Patcher: tools-list patch.
@@ -1525,6 +1509,7 @@ index 0000000..28d8cdf
 +import androidx.compose.runtime.mutableStateListOf
 +import androidx.compose.runtime.remember
 +import androidx.compose.runtime.rememberUpdatedState
++import androidx.compose.runtime.mutableStateOf
 +import androidx.compose.runtime.setValue
 +import androidx.compose.ui.Alignment
 +import androidx.compose.ui.Modifier
@@ -1532,6 +1517,7 @@ index 0000000..28d8cdf
 +import androidx.compose.ui.input.pointer.pointerInput
 +import androidx.compose.ui.input.pointer.positionChange
 +import androidx.compose.ui.layout.onGloballyPositioned
++import androidx.compose.ui.layout.positionInWindow
 +import androidx.compose.ui.layout.onSizeChanged
 +import androidx.compose.ui.layout.positionInParent
 +import androidx.compose.ui.platform.ComposeView
@@ -1967,7 +1953,7 @@ index 0000000..28d8cdf
 +        if (pill.stored.items.none { it is Entry }) Note(stringResource(R.string.tools_list_empty))
 +        PagedList(
 +            pages = pages, rowHeight = look.rowHeight, page = page, onPage = { page = it },
-+            dots = dots, dotsAtStart = ToolsDots.atStart(dots, look.textAlign == TextAlign.End),
++            dots = dots, align = look.textAlign, homeEdge = look.homeEdge,
 +            onSideSwipe = if (pills.size >= 2) { dir -> neighbour(dir)?.let(::show) } else null
 +        ) { app ->
 +            Text(
@@ -2042,14 +2028,15 @@ index 0000000..28d8cdf
 +        val shape = RoundedCornerShape(50)
 +        val fg = when {
 +            selected -> bg
-+            hidden -> text.copy(alpha = 0.3f)
-+            else -> text.copy(alpha = 0.45f)
++            // The pills not shown stay well back, so the current one reads at a glance.
++            hidden -> text.copy(alpha = 0.18f)
++            else -> text.copy(alpha = 0.28f)
 +        }
 +        Row(
 +            modifier = modifier
 +                .then(
 +                    if (selected) Modifier.background(text, shape)
-+                    else Modifier.border(1.dp, text.copy(alpha = if (hidden) 0.15f else 0.35f), shape)
++                    else Modifier.border(1.dp, text.copy(alpha = if (hidden) 0.1f else 0.2f), shape)
 +                )
 +                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onClick() }
 +                .padding(horizontal = 14.dp, vertical = 7.dp),
@@ -2086,7 +2073,9 @@ index 0000000..28d8cdf
 +    /** How Home draws its app names, so the tools look the same. */
 +    internal class HomeLook(
 +        val fontFamily: FontFamily, val fontSize: TextUnit, val rowHeight: Dp,
-+        val textAlign: TextAlign, val caps: (String) -> String
++        val textAlign: TextAlign, val caps: (String) -> String,
++        /** How far Home's app names sit from the screen's side: its 32 dp margin (+ a text island's 8 dp). */
++        val homeEdge: Dp = 32.dp
 +    )
 +
 +    @Composable
@@ -2105,7 +2094,8 @@ index 0000000..28d8cdf
 +                // Room for one line of text plus the same kind of gap Home leaves between apps.
 +                rowHeight = (size * 1.9f).dp,
 +                textAlign = when (prefs.homeAlignment) { 1 -> TextAlign.Center; 2 -> TextAlign.End; else -> TextAlign.Start },
-+                caps = { label -> if (allCaps) label.uppercase() else if (smallCaps) label.lowercase() else label }
++                caps = { label -> if (allCaps) label.uppercase() else if (smallCaps) label.lowercase() else label },
++                homeEdge = 32.dp.scaled(scale) + if (try { prefs.textIslands } catch (_: Exception) { false }) 8.dp else 0.dp
 +            )
 +        }
 +    }
@@ -2115,11 +2105,15 @@ index 0000000..28d8cdf
 +     * on every page, so the card never jumps. A swipe up / down turns the page the way Home
 +     * does: in place, as soon as it is long enough (Home's swipe threshold), and again for every
 +     * further stretch of a long swipe. A sideways swipe calls [onSideSwipe] once (+1 = next).
-+     * Dots (ToolsDots) at the side and plain ▲ ▼ on the right show and turn the pages.
++     * Plain ▲ ▼ on the right turn the pages; the dots (ToolsDots) sit at the top right, just left
++     * of ▲, on a pill of the background colour so they never mix with a label under them. The
++     * labels start where Home's do: [homeEdge] from the screen's side ([align] Start; the other
++     * side for End), measured from where the list really is.
 +     */
 +    @Composable
 +    private fun <T> PagedList(
-+        pages: List<List<T>>, rowHeight: Dp, page: Int, onPage: (Int) -> Unit, dots: ToolsDots.Settings, dotsAtStart: Boolean,
++        pages: List<List<T>>, rowHeight: Dp, page: Int, onPage: (Int) -> Unit, dots: ToolsDots.Settings,
++        align: TextAlign, homeEdge: Dp,
 +        onSideSwipe: ((Int) -> Unit)?,
 +        row: @Composable (item: T) -> Unit
 +    ) {
@@ -2131,6 +2125,9 @@ index 0000000..28d8cdf
 +        val latestOnPage by rememberUpdatedState(onPage)
 +        val latestSide by rememberUpdatedState(onSideSwipe)
 +        val ratio = remember { try { Prefs(context).shortSwipeThresholdRatio } catch (_: Exception) { Constants.DEFAULT_SHORT_SWIPE_RATIO } }
++        val view = androidx.compose.ui.platform.LocalView.current
++        val density = androidx.compose.ui.platform.LocalDensity.current
++        var inset by remember { mutableStateOf(0.dp to 0.dp) }
 +        // An all-empty set of pages still gets rows, so the dots and arrows have somewhere to be.
 +        val rows = pages.maxOf { it.size }.coerceAtLeast(if (count > 1) (if (dots.arrows) 2 else 1) else 1)
 +        Row(
@@ -2181,15 +2178,39 @@ index 0000000..28d8cdf
 +                    }
 +                }
 +        ) {
-+            if (count > 1 && dotsAtStart) ToolsDots.Dots(dots, count, current) { onPage((current + 1) % count) }
-+            Column(modifier = Modifier.weight(1f)) {
-+                for (item in pages[current]) {
-+                    Box(modifier = Modifier.fillMaxWidth().height(rowHeight), contentAlignment = Alignment.CenterStart) {
-+                        row(item)
++            Box(
++                modifier = Modifier
++                    .weight(1f)
++                    .fillMaxHeight()
++                    .onGloballyPositioned { c ->
++                        // Where the list is on screen, so the labels can start where Home's do.
++                        val left = c.positionInWindow().x
++                        val right = (view.width - (left + c.size.width)).coerceAtLeast(0f)
++                        val edge = with(density) { homeEdge.toPx() }
++                        val start = with(density) { (edge - left).coerceAtLeast(0f).toDp() }
++                        val end = with(density) { (edge - right).coerceAtLeast(0f).toDp() }
++                        if (start != inset.first || end != inset.second) inset = start to end
++                    }
++            ) {
++                Column(
++                    modifier = Modifier.fillMaxWidth().padding(
++                        start = if (align == TextAlign.Start) inset.first else 0.dp,
++                        end = if (align == TextAlign.End) inset.second else 0.dp
++                    )
++                ) {
++                    for (item in pages[current]) {
++                        Box(modifier = Modifier.fillMaxWidth().height(rowHeight), contentAlignment = Alignment.CenterStart) {
++                            row(item)
++                        }
++                    }
++                }
++                // Top right, level with ▲ (44 dp tall): the page dots on their own pill.
++                if (count > 1 && dots.show) {
++                    Box(modifier = Modifier.align(Alignment.TopEnd).height(44.dp), contentAlignment = Alignment.Center) {
++                        ToolsDots.Dots(dots, count, current) { onPage((current + 1) % count) }
 +                    }
 +                }
 +            }
-+            if (count > 1 && !dotsAtStart) ToolsDots.Dots(dots, count, current) { onPage((current + 1) % count) }
 +            // Page Arrows: ▲ / ▼ for the page before / after, plain (no box), dimmed at the ends.
 +            if (count > 1 && dots.arrows) {
 +                Column(
@@ -2515,10 +2536,10 @@ index 0000000..28eea6f
 +}
 diff --git a/app/src/main/res/values/strings_tools_list.xml b/app/src/main/res/values/strings_tools_list.xml
 new file mode 100644
-index 0000000..4ae3bbc
+index 0000000..3b8324b
 --- /dev/null
 +++ b/app/src/main/res/values/strings_tools_list.xml
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,98 @@
 +<?xml version="1.0" encoding="utf-8"?>
 +<!-- inkOS-Patcher: tools-list patch. Kept out of strings.xml so upstream edits never conflict.
 +     The trailing star marks buttons added by inkOS-Patcher; the action name in gesture pickers
@@ -2589,14 +2610,9 @@ index 0000000..4ae3bbc
 +
 +    <!-- Settings > App Drawer > Tool Drawer: the card's page dots, as Home's page indicator. -->
 +    <string name="tools_dots_options_title">Dot Options ✦</string>
-+    <string name="desc_tools_dots_options">Side, auto-hide, fade, opacity and style of the page dots.</string>
++    <string name="desc_tools_dots_options">Auto-hide, fade, opacity and style of the page dots.</string>
 +    <string name="tools_dots_title">Page Dots ✦</string>
-+    <string name="desc_tools_dots">Dots at the side of the Tools card showing the page. Hidden, their place still turns the page on a tap.</string>
-+    <string name="tools_dots_side_title">Side ✦</string>
-+    <string name="tools_dots_side_auto">Auto</string>
-+    <string name="tools_dots_side_left">Left</string>
-+    <string name="tools_dots_side_right">Right</string>
-+    <string name="desc_tools_dots_side">Auto puts them on the side away from the tools.</string>
++    <string name="desc_tools_dots">Dots at the top right of the Tools card showing the page; a tap turns the page.</string>
 +    <string name="tools_dots_auto_hide_title">Auto-hide ✦</string>
 +    <string name="tools_dots_off">Off</string>
 +    <string name="tools_dots_seconds">%1$d s</string>
