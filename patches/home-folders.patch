@@ -1,4 +1,4 @@
-From 9388bc7555cca08a3e02aecc98e3e80e8ba09650 Mon Sep 17 00:00:00 2001
+From b69f36f38cbffbab5ecc58f4724092f5becd571b Mon Sep 17 00:00:00 2001
 From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
 Date: Tue, 1 Dec 2026 19:49:07 +0000
 Subject: [PATCH] Home: folders in home slots, tap or hold-and-drag
@@ -35,6 +35,21 @@ Adds folders to Home: a home slot can hold a named list of apps.
   tap the dots, or, mid-drag, rest on the dots.
 - Tap outside, Back, the folder name, leaving Home or launching an app
   closes it. "Folder Fade ✦": Instant (default, e-ink) or Smooth (0.2 s).
+- The rows sit in a lane: Home's app column. "Swipe Edge ✦" (32 dp,
+  stock, default; or 48 dp) leaves the side away from the names to Home.
+  A very faint outline marks the lane while the folder is open and turns
+  stronger while a drag is inside it; the row under the finger lights up
+  across the whole lane (Home's focus colours), so the cue shows on both
+  sides of the thumb. Mid-drag, a finger outside the lane picks nothing
+  and lifting there closes the folder.
+- "Thumb Rail ✦" (Right, default; Left; Off): a dashed track at that end
+  of the lane with a dot per row, so the thumb can slide down it without
+  covering the names (names on that side move clear of it).
+- Readout: while dragging, the app under the finger is echoed in a chip on
+  the folder name's line, at the far end of the lane from the names.
+- Any swipe while a folder is open (on an edge, a row or anywhere else)
+  goes to Home's own gestures, which then close the folder; taps work as
+  before. A paged folder keeps vertical swipes that start on its rows.
 - The folder editor, one full-screen page (clear of the status bar and a
   camera cutout): tap the name to rename it,
   Order A-Z or Custom, the folder's apps on top (drag by the handle or
@@ -69,6 +84,7 @@ Edit Favorites calls them by name, which must survive R8 in release.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01AeXNKivUGUg3askUMGJmzf
+Claude-Session: https://claude.ai/code/session_01AeXNKn8fa8nxSHxfqsAMjR
 ---
  .../com/github/gezimos/inkos/MainActivity.kt  |    1 +
  .../com/github/gezimos/inkos/MainViewModel.kt |    2 +-
@@ -77,10 +93,10 @@ Claude-Session: https://claude.ai/code/session_01AeXNKivUGUg3askUMGJmzf
  .../gezimos/inkos/ui/SettingsFragment.kt      |    1 +
  .../github/gezimos/inkos/ui/compose/AppsUI.kt |    3 +-
  .../github/gezimos/inkos/ui/compose/HomeUI.kt |   14 +-
- .../inkos/ui/folders/HomeFolderRows.kt        |  192 +++
- .../gezimos/inkos/ui/folders/HomeFolders.kt   | 1318 +++++++++++++++++
- .../main/res/values/strings_home_folders.xml  |   69 +
- 10 files changed, 1601 insertions(+), 6 deletions(-)
+ .../inkos/ui/folders/HomeFolderRows.kt        |  217 +++
+ .../gezimos/inkos/ui/folders/HomeFolders.kt   | 1553 +++++++++++++++++
+ .../main/res/values/strings_home_folders.xml  |   78 +
+ 10 files changed, 1870 insertions(+), 6 deletions(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/folders/HomeFolderRows.kt
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/folders/HomeFolders.kt
  create mode 100644 app/src/main/res/values/strings_home_folders.xml
@@ -229,15 +245,15 @@ index c82a0ba..86f0a51 100644
                  indication = null,
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/folders/HomeFolderRows.kt b/app/src/main/java/com/github/gezimos/inkos/ui/folders/HomeFolderRows.kt
 new file mode 100644
-index 0000000..a94bd27
+index 0000000..fcab5eb
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/folders/HomeFolderRows.kt
-@@ -0,0 +1,192 @@
+@@ -0,0 +1,217 @@
 +package com.github.gezimos.inkos.ui.folders
 +
 +// inkOS-Patcher: home-folders patch. The folder rows in Settings > Home, indented under
 +// "Apps on Home Screen": "Folders ✦" (collapsed by default) and, open, Folder Marker, Folder
-+// Indent, Folder Hold, Folder Background (with Amount and Blur one level deeper) and Folder Fade. Read and written straight to the main prefs.
++// Indent, Folder Hold, Swipe Edge, Thumb Rail, Folder Background (with Amount and Blur one level deeper) and Folder Fade. Read and written straight to the main prefs.
 +
 +import android.content.SharedPreferences
 +import android.os.Build
@@ -299,6 +315,8 @@ index 0000000..a94bd27
 +    val amount = rememberPrefInt(sp, HomeFolders.KEY_AMOUNT, HomeFolders.AMOUNT_DEFAULT)
 +    val blur = rememberPrefInt(sp, HomeFolders.KEY_BLUR, 0)
 +    val fade = rememberPrefInt(sp, HomeFolders.KEY_FADE, HomeFolders.FADE_INSTANT)
++    val edge = rememberPrefInt(sp, HomeFolders.KEY_EDGE, HomeFolders.EDGE_STOCK)
++    val rail = rememberPrefInt(sp, HomeFolders.KEY_RAIL, HomeFolders.RAIL_RIGHT)
 +
 +    val markerLabels = listOf(
 +        stringResource(R.string.home_folders_marker_chevron), stringResource(R.string.home_folders_marker_slash),
@@ -342,6 +360,29 @@ index 0000000..a94bd27
 +            description = stringResource(R.string.desc_home_folders_hold),
 +            fontSize = titleFontSize,
 +            onClick = { put(HomeFolders.KEY_HOLD, if (hold == HomeFolders.HOLD_FAST) HomeFolders.HOLD_NORMAL else HomeFolders.HOLD_FAST) }
++        )
++    }
++    val wide = edge == HomeFolders.EDGE_WIDE
++    Indented(2) {
++        SettingsComposable.SettingsSelect(
++            title = stringResource(R.string.home_folders_edge_title),
++            option = stringResource(if (wide) R.string.home_folders_edge_wide else R.string.home_folders_edge_stock),
++            description = stringResource(R.string.desc_home_folders_edge),
++            fontSize = titleFontSize,
++            onClick = { put(HomeFolders.KEY_EDGE, if (wide) HomeFolders.EDGE_STOCK else HomeFolders.EDGE_WIDE) }
++        )
++    }
++    val railLabels = listOf(
++        stringResource(R.string.home_folders_rail_right), stringResource(R.string.home_folders_rail_left),
++        stringResource(R.string.home_folders_rail_off)
++    )
++    Indented(2) {
++        SettingsComposable.SettingsSelect(
++            title = stringResource(R.string.home_folders_rail_title),
++            option = railLabels.getOrElse(rail) { railLabels[0] },
++            description = stringResource(R.string.desc_home_folders_rail),
++            fontSize = titleFontSize,
++            onClick = { put(HomeFolders.KEY_RAIL, (rail + 1) % HomeFolders.RAIL_OPTIONS) }
 +        )
 +    }
 +    val backdropLabels = listOf(
@@ -427,10 +468,10 @@ index 0000000..a94bd27
 +}
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/folders/HomeFolders.kt b/app/src/main/java/com/github/gezimos/inkos/ui/folders/HomeFolders.kt
 new file mode 100644
-index 0000000..925afa1
+index 0000000..1e4e7a2
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/folders/HomeFolders.kt
-@@ -0,0 +1,1318 @@
+@@ -0,0 +1,1553 @@
 +package com.github.gezimos.inkos.ui.folders
 +
 +// inkOS-Patcher: home-folders patch.
@@ -451,6 +492,13 @@ index 0000000..925afa1
 +//     colour, so the faded apps under them never show through. A long folder gets pages: swipe,
 +//     tap the dots, or, while dragging, rest on the dots.
 +//   - Tap outside, Back, leaving Home or launching an app closes it. Instant (e-ink) or Smooth.
++//   - Its apps sit in a lane: Home's app column ("Swipe Edge ✦" 32 dp, stock, or 48 dp on the side
++//     away from the text). A very faint outline marks it, stronger while a drag is inside it; the
++//     row under the finger lights up across the whole lane, a dashed "Thumb Rail ✦" on the hand
++//     side gives the thumb a track clear of the names, and the app under the finger is echoed on
++//     the folder name's line. Mid-drag, a finger outside the lane picks nothing.
++//   - Any swipe while it is open (on an edge, a row or anywhere else) goes to Home's gestures and
++//     closes it; taps still work as before. A paged folder keeps vertical swipes on its rows.
 +//   - Hold the folder name in an open folder (or tap the folder in edit mode) for Rename / Edit
 +//     Apps / Arrange / Change Slot / Delete. That menu goes through PatcherLock.guard, so while
 +//     the drawer is locked a folder cannot be used to bring apps back without the unlock.
@@ -489,6 +537,7 @@ index 0000000..925afa1
 +import androidx.compose.foundation.clickable
 +import androidx.compose.foundation.gestures.awaitEachGesture
 +import androidx.compose.foundation.gestures.awaitFirstDown
++import androidx.compose.foundation.gestures.detectTapGestures
 +import androidx.compose.foundation.gestures.detectVerticalDragGestures
 +import androidx.compose.foundation.interaction.MutableInteractionSource
 +import androidx.compose.foundation.layout.Arrangement
@@ -531,6 +580,13 @@ index 0000000..925afa1
 +import androidx.compose.ui.Modifier
 +import androidx.compose.ui.geometry.Rect
 +import androidx.compose.ui.draw.drawBehind
++import androidx.compose.ui.draw.drawWithContent
++import androidx.compose.ui.geometry.CornerRadius
++import androidx.compose.ui.geometry.Offset
++import androidx.compose.ui.geometry.Size
++import androidx.compose.ui.graphics.PathEffect
++import androidx.compose.ui.graphics.drawscope.Stroke
++import androidx.compose.ui.layout.positionInWindow
 +import androidx.compose.ui.graphics.Color
 +import androidx.compose.ui.graphics.graphicsLayer
 +import androidx.compose.ui.input.pointer.pointerInput
@@ -573,7 +629,9 @@ index 0000000..925afa1
 +import java.text.Collator
 +import java.util.WeakHashMap
 +import kotlin.math.abs
++import kotlin.math.hypot
 +import kotlin.math.max
++import kotlin.math.min
 +
 +/** Draws one Home row exactly as Home does (HomeUI's own row code): app, selected, onClick, onLongClick. */
 +typealias FolderRowRenderer = @Composable (HomeAppUiState, Boolean, () -> Unit, () -> Unit) -> Unit
@@ -595,6 +653,8 @@ index 0000000..925afa1
 +    const val KEY_AMOUNT = "HOME_FOLDER_BACKDROP_AMOUNT"
 +    const val KEY_BLUR = "HOME_FOLDER_BLUR"
 +    const val KEY_FADE = "HOME_FOLDER_FADE"
++    const val KEY_EDGE = "HOME_FOLDER_SWIPE_EDGE"
++    const val KEY_RAIL = "HOME_FOLDER_RAIL"
 +
 +    const val MARKER_CHEVRON = 0
 +    const val MARKER_SLASH = 1
@@ -624,6 +684,16 @@ index 0000000..925afa1
 +    const val FADE_INSTANT = 0
 +    const val FADE_SMOOTH = 1
 +    private const val FADE_MS = 200L
++
++    /** "Swipe Edge ✦": the edge left to Home on the side away from the text, in dp (scaled). */
++    const val EDGE_STOCK = 32
++    const val EDGE_WIDE = 48
++
++    /** "Thumb Rail ✦": which side of the lane the rail sits on. */
++    const val RAIL_RIGHT = 0
++    const val RAIL_LEFT = 1
++    const val RAIL_OFF = 2
++    const val RAIL_OPTIONS = 3
 +
 +    /** Resting on the page dots this long while dragging turns the page. */
 +    private const val DOTS_DWELL_MS = 600L
@@ -966,22 +1036,39 @@ index 0000000..925afa1
 +        var dotsSince = 0L
 +        var closing = false
 +        var animator: ValueAnimator? = null
++        /** The lane, in window x: a drag counts only between these. */
++        var laneLeft = 0f
++        var laneRight = Float.MAX_VALUE
++        /** The rows' block, in window coordinates. */
++        val listRect = mutableStateOf<Rect?>(null)
++        /** A drag is inside the lane, over the rows: the outline is drawn stronger. */
++        val inZone = mutableStateOf(false)
++        /** A touch on the open folder, held back until it is clearly a tap or a swipe. */
++        var down: MotionEvent? = null
++        var route = ROUTE_NONE
 +    }
++
++    private const val ROUTE_NONE = 0
++    private const val ROUTE_PENDING = 1
++    private const val ROUTE_LAYER = 2
++    private const val ROUTE_HOME = 3
 +
 +    private var open: Open? = null
 +
 +    /** Where the layer sits in the window, and the system bars it keeps clear of. */
-+    private class Frame(val origin: androidx.compose.ui.geometry.Offset, val top: Float, val bottom: Float)
++    private class Frame(val origin: androidx.compose.ui.geometry.Offset, val top: Float, val bottom: Float, val width: Float)
 +
 +    /** The faded-background settings, read once per opening. */
-+    private class Look(val backdrop: Int, val amount: Int, val blurDp: Int, val smooth: Boolean, val indent: Boolean)
++    private class Look(val backdrop: Int, val amount: Int, val blurDp: Int, val smooth: Boolean, val indent: Boolean, val edgeDp: Int, val rail: Int)
 +
 +    private fun lookOf(context: Context) = Look(
 +        backdrop = int(context, KEY_BACKDROP, BACKDROP_AUTO),
 +        amount = int(context, KEY_AMOUNT, AMOUNT_DEFAULT).coerceIn(0, 100),
 +        blurDp = int(context, KEY_BLUR, 0),
 +        smooth = int(context, KEY_FADE, FADE_INSTANT) == FADE_SMOOTH,
-+        indent = int(context, KEY_INDENT, 1) != 0
++        indent = int(context, KEY_INDENT, 1) != 0,
++        edgeDp = if (int(context, KEY_EDGE, EDGE_STOCK) == EDGE_WIDE) EDGE_WIDE else EDGE_STOCK,
++        rail = int(context, KEY_RAIL, RAIL_RIGHT).coerceIn(0, RAIL_OPTIONS - 1)
 +    )
 +
 +    private fun viewModel(activity: Activity): MainViewModel? =
@@ -1047,7 +1134,8 @@ index 0000000..925afa1
 +        val frame = Frame(
 +            origin = androidx.compose.ui.geometry.Offset(loc[0].toFloat(), loc[1].toFloat()),
 +            top = (top - loc[1]).toFloat(),
-+            bottom = (bottom - loc[1]).toFloat()
++            bottom = (bottom - loc[1]).toFloat(),
++            width = root.width.toFloat()
 +        )
 +        val view = ComposeView(activity)
 +        val o = Open(activity, view, WeakReference(homeView), slotId, folderId, changeSlot)
@@ -1069,7 +1157,7 @@ index 0000000..925afa1
 +            SettingsTheme(isDark) {
 +                CompositionLocalProvider(LocalInFolder provides true) {
 +                    BackHandler { close() }
-+                    FolderLayer(o, renderer, slotApp, apps, slot, pager, look, frame, state.homeAlignment)
++                    FolderLayer(o, renderer, slotApp, apps, slot, pager, look, frame, state.homeAlignment, state.textIslands, state.textIslandsInverted)
 +                }
 +            }
 +        }
@@ -1116,6 +1204,9 @@ index 0000000..925afa1
 +        if (o.closing) return
 +        o.closing = true
 +        o.tracking = false
++        o.down?.recycle()
++        o.down = null
++        o.inZone.value = false
 +        o.animator?.cancel()
 +        val look = lookOf(o.activity)
 +        val finish = {
@@ -1151,7 +1242,7 @@ index 0000000..925afa1
 +     */
 +    fun dispatchTouch(ev: MotionEvent, home: (MotionEvent) -> Boolean): Boolean {
 +        val o = open ?: return false
-+        if (!o.tracking) return false
++        if (!o.tracking) return passSwipes(o, ev)
 +        if (!o.cancelSent) {
 +            o.cancelSent = true
 +            val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
@@ -1166,14 +1257,81 @@ index 0000000..925afa1
 +        return true
 +    }
 +
-+    /** The row at height [y]: rows count across the whole strip, not just their text. */
-+    private fun rowAt(o: Open, y: Float): Int? = o.rowBounds.entries.firstOrNull { y >= it.value.top && y < it.value.bottom }?.key
++    /**
++     * A touch on an open folder (not a hold-and-drag): until it moves, it is the layer's (taps
++     * open apps, close the folder, open the menu). Once it moves like a swipe, the layer gets a
++     * cancel and Home gets the whole touch from its first event, so Home's swipe gestures work
++     * with a folder open; the folder closes when the touch ends. A paged folder keeps vertical
++     * swipes that start on its rows (they turn its pages). True: the event went to Home.
++     */
++    private fun passSwipes(o: Open, ev: MotionEvent): Boolean {
++        when (ev.actionMasked) {
++            MotionEvent.ACTION_DOWN -> {
++                o.down?.recycle()
++                o.down = MotionEvent.obtain(ev)
++                o.route = ROUTE_PENDING
++                return false
++            }
++            MotionEvent.ACTION_POINTER_DOWN -> {
++                if (o.route == ROUTE_HOME) { toHome(o, ev); return true }
++                o.route = ROUTE_LAYER
++                return false
++            }
++            MotionEvent.ACTION_MOVE -> {
++                if (o.route == ROUTE_HOME) { toHome(o, ev); return true }
++                if (o.route != ROUTE_PENDING) return false
++                val down = o.down ?: return false
++                val dx = ev.x - down.x
++                val dy = ev.y - down.y
++                val slop = android.view.ViewConfiguration.get(o.activity).scaledTouchSlop * 2f
++                if (hypot(dx, dy) < slop) return false
++                val onRows = o.listRect.value?.contains(Offset(down.x, down.y)) == true
++                if (o.pages.intValue > 1 && onRows && abs(dy) >= abs(dx)) { o.route = ROUTE_LAYER; return false }
++                o.route = ROUTE_HOME
++                val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
++                try { o.activity.window.superDispatchTouchEvent(cancel) } catch (_: Exception) {}
++                cancel.recycle()
++                toHome(o, down)
++                toHome(o, ev)
++                return true
++            }
++            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
++                val wasHome = o.route == ROUTE_HOME
++                o.route = ROUTE_NONE
++                o.down?.recycle()
++                o.down = null
++                if (!wasHome) return false
++                toHome(o, ev)
++                o.view.post { close(instant = true) }
++                return true
++            }
++        }
++        if (o.route == ROUTE_HOME) { toHome(o, ev); return true }
++        return false
++    }
++
++    /** One event to Home's own view, in its coordinates (events here are in window coordinates). */
++    private fun toHome(o: Open, ev: MotionEvent) {
++        val home = o.homeView.get() ?: return
++        val loc = IntArray(2).also { home.getLocationInWindow(it) }
++        val e = MotionEvent.obtain(ev)
++        e.offsetLocation(-loc[0].toFloat(), -loc[1].toFloat())
++        try { home.dispatchTouchEvent(e) } catch (_: Exception) {}
++        e.recycle()
++    }
++
++    /** The row under the finger: rows count across the lane, not just their text; the edges pick nothing. */
++    private fun rowAt(o: Open, x: Float, y: Float): Int? {
++        if (x < o.laneLeft || x > o.laneRight) return null
++        return o.rowBounds.entries.firstOrNull { y >= it.value.top && y < it.value.bottom }?.key
++    }
 +
 +    private fun onHeader(o: Open, y: Float) = o.headerBounds?.let { y >= it.top && y < it.bottom } == true
 +
 +    private fun track(o: Open, x: Float, y: Float) {
 +        if (o.headerBounds != null && !onHeader(o, y)) o.leftHeader = true
-+        val row = rowAt(o, y)
++        o.inZone.value = x >= o.laneLeft && x <= o.laneRight && o.listRect.value?.let { y >= it.top && y < it.bottom } == true
++        val row = rowAt(o, x, y)
 +        if (row != o.hovered.value) {
 +            o.hovered.value = row
 +            if (row != null) try { VibrationHelper.trigger(VibrationHelper.Effect.SELECT) } catch (_: Exception) {}
@@ -1197,8 +1355,9 @@ index 0000000..925afa1
 +
 +    private fun release(o: Open, x: Float, y: Float) {
 +        o.tracking = false
++        o.inZone.value = false
 +        val at = androidx.compose.ui.geometry.Offset(x, y)
-+        val row = rowAt(o, y)
++        val row = rowAt(o, x, y)
 +        o.hovered.value = null
 +        when {
 +            row != null -> launchAt(o, row)
@@ -1217,7 +1376,8 @@ index 0000000..925afa1
 +    @Composable
 +    private fun FolderLayer(
 +        o: Open, renderer: FolderRowRenderer, slotApp: HomeAppUiState, apps: List<Shown>,
-+        slot: Rect, pager: Rect, look: Look, frame: Frame, homeAlignment: Int
++        slot: Rect, pager: Rect, look: Look, frame: Frame, homeAlignment: Int,
++        textIslands: Boolean, islandsInverted: Boolean
 +    ) {
 +        val density = LocalDensity.current
 +        val scale = rememberScreenScale()
@@ -1235,6 +1395,27 @@ index 0000000..925afa1
 +            else -> Alignment.CenterHorizontally
 +        }
 +        val indentPx = if (look.indent) with(density) { 16.dp.scaled(scale).toPx() } else 0f
++
++        // The lane (window x): Home's app column, less a wider "Swipe Edge ✦" on the side away from the text.
++        val edgePx = with(density) { look.edgeDp.dp.scaled(scale).toPx() }
++        val winLeft = frame.origin.x
++        val winRight = frame.origin.x + frame.width
++        val laneLeft = if (align == Alignment.Start) pager.left else max(pager.left, winLeft + edgePx)
++        val laneRight = if (align == Alignment.End) pager.right else min(pager.right, winRight - edgePx)
++        o.laneLeft = laneLeft
++        o.laneRight = laneRight
++        // Home's own focus colours, so the lane-wide band joins the focused row's highlight.
++        val text = Theme.colors.text
++        val bandColor = if (textIslands) (if (islandsInverted) text else bg) else text
++        val onBand = if (bandColor == text) bg else text
++        val railPx = with(density) { 30.dp.scaled(scale).toPx() }
++        val railOn = look.rail != RAIL_OFF
++        val railLeft = if (look.rail == RAIL_LEFT) laneLeft else laneRight - railPx
++        // Names that sit on the rail's side move clear of it.
++        val railGapPx = with(density) { 8.dp.scaled(scale).toPx() }
++        val railStartPad = if (railOn && look.rail == RAIL_LEFT && align == Alignment.Start) railPx + railGapPx - (laneLeft - pager.left).coerceAtLeast(0f) else 0f
++        val railEndPad = if (railOn && look.rail == RAIL_RIGHT && align == Alignment.End) railPx + railGapPx - (pager.right - laneRight).coerceAtLeast(0f) else 0f
++        var stripAt by remember { mutableStateOf(Offset.Zero) }
 +
 +        Box(
 +            modifier = Modifier
@@ -1272,7 +1453,67 @@ index 0000000..925afa1
 +                        modifier = Modifier
 +                            .fillMaxWidth()
 +                            .background(bg)
-+                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }
++                            .onGloballyPositioned { stripAt = it.positionInWindow() }
++                            // A tap on the strip does nothing between the rows; in an edge it closes, like outside.
++                            .pointerInput(laneLeft, laneRight) {
++                                detectTapGestures { p ->
++                                    val x = p.x + stripAt.x
++                                    if (x < o.laneLeft || x > o.laneRight) o.view.post { close() }
++                                }
++                            }
++                            .drawBehind {
++                                val list = o.listRect.value ?: return@drawBehind
++                                val l = laneLeft - stripAt.x
++                                val r = laneRight - stripAt.x
++                                val inset = 6.dp.toPx()
++                                val lineAlpha = if (o.inZone.value) 0.12f else 0.05f
++                                val rows = o.rowBounds.entries.sortedBy { it.key }
++                                rows.dropLast(1).forEach { (_, b) ->
++                                    val y = b.bottom - stripAt.y
++                                    drawLine(text.copy(alpha = lineAlpha), Offset(l + inset, y), Offset(r - inset, y), 1.dp.toPx())
++                                }
++                                val hovered = o.hovered.value ?: return@drawBehind
++                                val b = o.rowBounds[hovered] ?: return@drawBehind
++                                if (list.isEmpty) return@drawBehind
++                                drawRoundRect(
++                                    bandColor,
++                                    topLeft = Offset(l + 3.dp.toPx(), b.top - stripAt.y + 2.dp.toPx()),
++                                    size = Size(r - l - 6.dp.toPx(), b.height - 4.dp.toPx()),
++                                    cornerRadius = CornerRadius(6.dp.toPx())
++                                )
++                            }
++                            .drawWithContent {
++                                drawContent()
++                                val list = o.listRect.value ?: return@drawWithContent
++                                val l = laneLeft - stripAt.x
++                                val r = laneRight - stripAt.x
++                                val top = list.top - stripAt.y
++                                val strong = o.inZone.value
++                                drawRoundRect(
++                                    text.copy(alpha = if (strong) 0.62f else 0.09f),
++                                    topLeft = Offset(l, top),
++                                    size = Size(r - l, list.height),
++                                    cornerRadius = CornerRadius(8.dp.toPx()),
++                                    style = Stroke(width = (if (strong) 1.5f else 1f).dp.toPx())
++                                )
++                                if (!railOn) return@drawWithContent
++                                val rl = railLeft - stripAt.x
++                                val inset = 4.dp.toPx()
++                                drawRoundRect(
++                                    text.copy(alpha = 0.4f),
++                                    topLeft = Offset(rl + inset, top + inset),
++                                    size = Size(railPx - 2 * inset, list.height - 2 * inset),
++                                    cornerRadius = CornerRadius((railPx - 2 * inset) / 2),
++                                    style = Stroke(width = 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx())))
++                                )
++                                val cx = rl + railPx / 2
++                                val hovered = o.hovered.value
++                                o.rowBounds.forEach { (i, b) ->
++                                    val cy = b.center.y - stripAt.y
++                                    if (i == hovered) drawCircle(onBand, radius = 5.dp.toPx(), center = Offset(cx, cy))
++                                    else drawCircle(text.copy(alpha = 0.5f), radius = 2.dp.toPx(), center = Offset(cx, cy))
++                                }
++                            }
 +                    ) {
 +                        Column(
 +                            modifier = Modifier
@@ -1285,9 +1526,10 @@ index 0000000..925afa1
 +                                modifier = Modifier
 +                                    .fillMaxWidth()
 +                                    .heightIn(min = with(density) { (rowPx * rowsOnScreen).toDp() })
++                                    .onGloballyPositioned { o.listRect.value = it.boundsInWindow() }
 +                                    .padding(
-+                                        start = with(density) { if (align == Alignment.Start) indentPx.toDp() else 0.dp },
-+                                        end = with(density) { if (align == Alignment.End) indentPx.toDp() else 0.dp }
++                                        start = with(density) { ((if (align == Alignment.Start) indentPx else 0f) + railStartPad).toDp() },
++                                        end = with(density) { ((if (align == Alignment.End) indentPx else 0f) + railEndPad).toDp() }
 +                                    )
 +                                    .then(if (chunks.size > 1) Modifier.pointerInput(chunks.size) {
 +                                        var dragged = 0f
@@ -1332,6 +1574,7 @@ index 0000000..925afa1
 +                                    .onGloballyPositioned { o.dotsBounds = it.boundsInWindow() }
 +                            ) { o.page.intValue = (page + 1) % chunks.size }
 +                        } else o.dotsBounds = null
++                        Readout(o, onPage, stripAt, laneLeft, laneRight, readoutAtStart = align == Alignment.End, chip = bandColor, onChip = onBand)
 +                    }
 +                }
 +            ) { measurables, constraints ->
@@ -1341,6 +1584,39 @@ index 0000000..925afa1
 +                    val y = if (up) slotBottom - placeable.height else slotTop
 +                    placeable.place(0, y.toInt())
 +                }
++            }
++        }
++    }
++
++    /**
++     * While dragging, the app under the finger, on the folder name's line at the far end of the
++     * lane from the text, so it can be read when the thumb covers the row.
++     */
++    @Composable
++    private fun Readout(o: Open, onPage: List<Shown>, stripAt: Offset, laneLeft: Float, laneRight: Float, readoutAtStart: Boolean, chip: Color, onChip: Color) {
++        val hovered = o.hovered.value ?: return
++        val label = onPage.getOrNull(hovered)?.label ?: return
++        val header = o.headerBounds ?: return
++        val density = LocalDensity.current
++        Layout(content = {
++            Text(
++                text = label,
++                style = SettingsTheme.typography.body,
++                color = onChip,
++                maxLines = 1,
++                modifier = Modifier
++                    .background(chip, RoundedCornerShape(50))
++                    .padding(horizontal = 10.dp, vertical = 3.dp)
++            )
++        }) { measurables, constraints ->
++            val gap = with(density) { 6.dp.toPx() }
++            val max = (laneRight - laneLeft - 2 * gap).toInt().coerceAtLeast(0)
++            val p = measurables.first().measure(Constraints(maxWidth = max))
++            // Zero high: it draws on the name's line without taking room in the strip.
++            layout(constraints.maxWidth, 0) {
++                val x = if (readoutAtStart) laneLeft - stripAt.x + gap else laneRight - stripAt.x - gap - p.width
++                val y = header.center.y - stripAt.y - p.height / 2f
++                p.place(x.roundToInt(), y.roundToInt())
 +            }
 +        }
 +    }
@@ -1751,10 +2027,10 @@ index 0000000..925afa1
 +}
 diff --git a/app/src/main/res/values/strings_home_folders.xml b/app/src/main/res/values/strings_home_folders.xml
 new file mode 100644
-index 0000000..5960b3e
+index 0000000..68edc38
 --- /dev/null
 +++ b/app/src/main/res/values/strings_home_folders.xml
-@@ -0,0 +1,69 @@
+@@ -0,0 +1,78 @@
 +<?xml version="1.0" encoding="utf-8"?>
 +<!-- inkOS-Patcher: home-folders patch. -->
 +<resources>
@@ -1822,7 +2098,16 @@ index 0000000..5960b3e
 +    <string name="home_folders_fade_smooth">Smooth</string>
 +    <string name="desc_home_folders_fade">How a folder opens and closes. Instant draws once (best on e-ink); Smooth fades in 0.2 s.</string>
 +    <string name="home_folders_options_title">Folders ✦</string>
-+    <string name="desc_home_folders_options">Marker, indent, hold, background, blur and fade of home folders. Tap to show or hide them.</string>
++    <string name="home_folders_edge_title">Swipe Edge ✦</string>
++    <string name="home_folders_edge_stock">32 dp (stock)</string>
++    <string name="home_folders_edge_wide">48 dp</string>
++    <string name="desc_home_folders_edge">The strip on the side away from the app names that an open folder leaves to Home. A drag there picks nothing. 32 dp matches stock; 48 dp gives the thumb more room.</string>
++    <string name="home_folders_rail_title">Thumb Rail ✦</string>
++    <string name="home_folders_rail_right">Right</string>
++    <string name="home_folders_rail_left">Left</string>
++    <string name="home_folders_rail_off">Off</string>
++    <string name="desc_home_folders_rail">A dashed track on your hand\'s side of an open folder: slide your thumb down it to pick an app without covering the names.</string>
++    <string name="desc_home_folders_options">Marker, indent, hold, swipe edge, thumb rail, background, blur and fade of home folders. Tap to show or hide them.</string>
 +</resources>
 -- 
 2.43.0

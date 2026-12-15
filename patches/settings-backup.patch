@@ -1,4 +1,4 @@
-From 476fce648e715db0c3fe627d08c8fe1b3f42f439 Mon Sep 17 00:00:00 2001
+From 5ee53aa36507a7aba025a44bf3122d22cdd65be5 Mon Sep 17 00:00:00 2001
 From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
 Date: Fri, 20 Nov 2026 20:44:34 +0000
 Subject: [PATCH] Backup: keep patcher settings in a vanilla-safe section
@@ -38,18 +38,19 @@ not backed up.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01AeXNKivUGUg3askUMGJmzf
+Claude-Session: https://claude.ai/code/session_01AeXNKn8fa8nxSHxfqsAMjR
 ---
- .../gezimos/inkos/data/PatcherBackup.kt       | 356 ++++++++++++++++++
+ .../gezimos/inkos/data/PatcherBackup.kt       | 359 ++++++++++++++++++
  .../com/github/gezimos/inkos/data/Prefs.kt    |   5 +-
- 2 files changed, 360 insertions(+), 1 deletion(-)
+ 2 files changed, 363 insertions(+), 1 deletion(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/data/PatcherBackup.kt
 
 diff --git a/app/src/main/java/com/github/gezimos/inkos/data/PatcherBackup.kt b/app/src/main/java/com/github/gezimos/inkos/data/PatcherBackup.kt
 new file mode 100644
-index 0000000..f929121
+index 0000000..48e843e
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/data/PatcherBackup.kt
-@@ -0,0 +1,356 @@
+@@ -0,0 +1,359 @@
 +package com.github.gezimos.inkos.data
 +
 +import android.content.Context
@@ -132,6 +133,8 @@ index 0000000..f929121
 +        "HOME_FOLDER_BACKDROP_AMOUNT" to Type.INT,
 +        "HOME_FOLDER_BLUR" to Type.INT,
 +        "HOME_FOLDER_FADE" to Type.INT,
++        "HOME_FOLDER_SWIPE_EDGE" to Type.INT,
++        "HOME_FOLDER_RAIL" to Type.INT,
 +        HOME_PAGE_SIZES to Type.STRING,                  // page-layout
 +        "APP_DRAWER_LOCK_METHOD" to Type.STRING,         // app-drawer-toggle (lock)
 +        "APP_DRAWER_LOCK_PASSWORD" to Type.STRING,
@@ -165,6 +168,7 @@ index 0000000..f929121
 +        "ANDROID_WIDGET_TOUCH_AREA", "ANDROID_WIDGET_FADE_STYLE", "ANDROID_WIDGET_BLUR",
 +        "HOME_FOLDER_MARKER", "HOME_FOLDER_INDENT", "HOME_FOLDER_BACKDROP",
 +        "HOME_FOLDER_BACKDROP_AMOUNT", "HOME_FOLDER_BLUR", "HOME_FOLDER_FADE",
++        "HOME_FOLDER_SWIPE_EDGE", "HOME_FOLDER_RAIL",
 +        "TOOLS_DOTS_SHOW", "TOOLS_DOTS_SIDE", "TOOLS_DOTS_AUTO_HIDE", "TOOLS_DOTS_FADED_OPACITY",
 +        "TOOLS_DOTS_FADE_STYLE", "TOOLS_DOTS_OPACITY", "TOOLS_DOTS_STYLE", "TOOLS_PAGE_ARROWS",
 +        HOME_PAGE_SIZES
