@@ -1,4 +1,4 @@
-From b69f36f38cbffbab5ecc58f4724092f5becd571b Mon Sep 17 00:00:00 2001
+From fd75c36d32d8fe0f6952f94c6c35f379d069ecf5 Mon Sep 17 00:00:00 2001
 From: Fabian Torres <46858378+fabiantorrestech@users.noreply.github.com>
 Date: Tue, 1 Dec 2026 19:49:07 +0000
 Subject: [PATCH] Home: folders in home slots, tap or hold-and-drag
@@ -73,11 +73,11 @@ and pager bounds, label marker), HomeFragment (tap and hold on a folder
 slot), MainActivity (the rest of a hold-and-drag touch), AppsFragment
 (picker items, Edit Favorites label), AppsUI (Edit Favorites tap on a
 folder, the picker's divider), MainViewModel (a picked "New Folder"), SettingsFragment
-(the rows, under "Apps on Home Screen").
+(the rows, last in the Home section).
 
-The folder settings fold under "Folders ✦" (collapsed by default, under
-"Apps on Home Screen"; its value shows Marker · Hold); open, they sit one
-level deeper.
+The folder settings fold under "Folders ✦" (collapsed by default, the
+last row of Settings > Home, after "Extend Clickable Area"; its value
+shows Marker · Hold); open, they sit one level deeper.
 
 favoritesItems, picked and openEditor are @Keep @JvmStatic: page-layout's
 Edit Favorites calls them by name, which must survive R8 in release.
@@ -94,9 +94,9 @@ Claude-Session: https://claude.ai/code/session_01AeXNKn8fa8nxSHxfqsAMjR
  .../github/gezimos/inkos/ui/compose/AppsUI.kt |    3 +-
  .../github/gezimos/inkos/ui/compose/HomeUI.kt |   14 +-
  .../inkos/ui/folders/HomeFolderRows.kt        |  217 +++
- .../gezimos/inkos/ui/folders/HomeFolders.kt   | 1553 +++++++++++++++++
+ .../gezimos/inkos/ui/folders/HomeFolders.kt   | 1562 +++++++++++++++++
  .../main/res/values/strings_home_folders.xml  |   78 +
- 10 files changed, 1870 insertions(+), 6 deletions(-)
+ 10 files changed, 1879 insertions(+), 6 deletions(-)
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/folders/HomeFolderRows.kt
  create mode 100644 app/src/main/java/com/github/gezimos/inkos/ui/folders/HomeFolders.kt
  create mode 100644 app/src/main/res/values/strings_home_folders.xml
@@ -170,17 +170,17 @@ index e5514ec..e362da4 100644
              EditModeHelper.showAppSettings(requireContext(), this, prefs) {
                  viewModel.refreshHomeAppsUiState(requireContext())
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt b/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt
-index ef82574..c6d9f24 100644
+index ef82574..23c03f8 100644
 --- a/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/SettingsFragment.kt
-@@ -951,6 +951,7 @@ class SettingsFragment : Fragment() {
-                     }
-                 }
-             )
+@@ -1309,6 +1309,7 @@ class SettingsFragment : Fragment() {
+             SettingsSwitch(text = stringResource(R.string.extend_home_apps_area), fontSize = titleFontSize,
+                 description = stringResource(R.string.desc_extend_area),
+                 defaultState = homeUiState.extendHomeAppsArea, onCheckedChange = { viewModel.setExtendHomeAppsArea(it) })
 +            com.github.gezimos.inkos.ui.folders.HomeFolderRows(dialogBuilder, titleFontSize) // inkOS-Patcher: home-folders
-             SettingsSelect(
-                 title = stringResource(R.string.pages_on_home_screen), option = homeUiState.homePagesNum.toString(), fontSize = titleFontSize,
-                 description = stringResource(R.string.desc_home_pages_num),
+         }
+     }
+ 
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/compose/AppsUI.kt b/app/src/main/java/com/github/gezimos/inkos/ui/compose/AppsUI.kt
 index b918a3e..98afa9e 100644
 --- a/app/src/main/java/com/github/gezimos/inkos/ui/compose/AppsUI.kt
@@ -468,10 +468,10 @@ index 0000000..fcab5eb
 +}
 diff --git a/app/src/main/java/com/github/gezimos/inkos/ui/folders/HomeFolders.kt b/app/src/main/java/com/github/gezimos/inkos/ui/folders/HomeFolders.kt
 new file mode 100644
-index 0000000..1e4e7a2
+index 0000000..fc630c7
 --- /dev/null
 +++ b/app/src/main/java/com/github/gezimos/inkos/ui/folders/HomeFolders.kt
-@@ -0,0 +1,1553 @@
+@@ -0,0 +1,1562 @@
 +package com.github.gezimos.inkos.ui.folders
 +
 +// inkOS-Patcher: home-folders patch.
@@ -1030,7 +1030,13 @@ index 0000000..1e4e7a2
 +        val pages = mutableIntStateOf(1)
 +        val hovered = mutableStateOf<Int?>(null)
 +        val visible = mutableStateOf(false)
++        /**
++         * Each row's bounds on the current page, by index, as last laid out. Never cleared while
++         * composing: a recomposition with no new layout reports no positions again, and an empty
++         * map made every drag pick nothing. Only the first [rowsOnPage] count.
++         */
 +        val rowBounds = HashMap<Int, Rect>()
++        var rowsOnPage = 0
 +        var headerBounds: Rect? = null
 +        var dotsBounds: Rect? = null
 +        var dotsSince = 0L
@@ -1322,15 +1328,16 @@ index 0000000..1e4e7a2
 +
 +    /** The row under the finger: rows count across the lane, not just their text; the edges pick nothing. */
 +    private fun rowAt(o: Open, x: Float, y: Float): Int? {
-+        if (x < o.laneLeft || x > o.laneRight) return null
-+        return o.rowBounds.entries.firstOrNull { y >= it.value.top && y < it.value.bottom }?.key
++        if (o.laneRight - o.laneLeft > 1f && (x < o.laneLeft || x > o.laneRight)) return null
++        return o.rowBounds.entries.firstOrNull { it.key < o.rowsOnPage && y >= it.value.top && y < it.value.bottom }?.key
 +    }
 +
 +    private fun onHeader(o: Open, y: Float) = o.headerBounds?.let { y >= it.top && y < it.bottom } == true
 +
 +    private fun track(o: Open, x: Float, y: Float) {
 +        if (o.headerBounds != null && !onHeader(o, y)) o.leftHeader = true
-+        o.inZone.value = x >= o.laneLeft && x <= o.laneRight && o.listRect.value?.let { y >= it.top && y < it.bottom } == true
++        o.inZone.value = (o.laneRight - o.laneLeft <= 1f || (x >= o.laneLeft && x <= o.laneRight)) &&
++            o.listRect.value?.let { y >= it.top && y < it.bottom } == true
 +        val row = rowAt(o, x, y)
 +        if (row != o.hovered.value) {
 +            o.hovered.value = row
@@ -1467,7 +1474,7 @@ index 0000000..1e4e7a2
 +                                val r = laneRight - stripAt.x
 +                                val inset = 6.dp.toPx()
 +                                val lineAlpha = if (o.inZone.value) 0.12f else 0.05f
-+                                val rows = o.rowBounds.entries.sortedBy { it.key }
++                                val rows = o.rowBounds.entries.filter { it.key < o.rowsOnPage }.sortedBy { it.key }
 +                                rows.dropLast(1).forEach { (_, b) ->
 +                                    val y = b.bottom - stripAt.y
 +                                    drawLine(text.copy(alpha = lineAlpha), Offset(l + inset, y), Offset(r - inset, y), 1.dp.toPx())
@@ -1509,6 +1516,7 @@ index 0000000..1e4e7a2
 +                                val cx = rl + railPx / 2
 +                                val hovered = o.hovered.value
 +                                o.rowBounds.forEach { (i, b) ->
++                                    if (i >= o.rowsOnPage) return@forEach
 +                                    val cy = b.center.y - stripAt.y
 +                                    if (i == hovered) drawCircle(onBand, radius = 5.dp.toPx(), center = Offset(cx, cy))
 +                                    else drawCircle(text.copy(alpha = 0.5f), radius = 2.dp.toPx(), center = Offset(cx, cy))
@@ -1548,7 +1556,7 @@ index 0000000..1e4e7a2
 +                                verticalArrangement = if (up) Arrangement.Bottom else Arrangement.Top,
 +                                horizontalAlignment = align
 +                            ) {
-+                                o.rowBounds.clear()
++                                o.rowsOnPage = onPage.size
 +                                if (n == 0) {
 +                                    Text(
 +                                        text = stringResource(R.string.home_folders_empty),
@@ -1574,7 +1582,7 @@ index 0000000..1e4e7a2
 +                                    .onGloballyPositioned { o.dotsBounds = it.boundsInWindow() }
 +                            ) { o.page.intValue = (page + 1) % chunks.size }
 +                        } else o.dotsBounds = null
-+                        Readout(o, onPage, stripAt, laneLeft, laneRight, readoutAtStart = align == Alignment.End, chip = bandColor, onChip = onBand)
++                        Readout(o, onPage, { stripAt }, laneLeft, laneRight, readoutAtStart = align == Alignment.End, chip = bandColor, onChip = onBand)
 +                    }
 +                }
 +            ) { measurables, constraints ->
@@ -1593,7 +1601,7 @@ index 0000000..1e4e7a2
 +     * lane from the text, so it can be read when the thumb covers the row.
 +     */
 +    @Composable
-+    private fun Readout(o: Open, onPage: List<Shown>, stripAt: Offset, laneLeft: Float, laneRight: Float, readoutAtStart: Boolean, chip: Color, onChip: Color) {
++    private fun Readout(o: Open, onPage: List<Shown>, stripAt: () -> Offset, laneLeft: Float, laneRight: Float, readoutAtStart: Boolean, chip: Color, onChip: Color) {
 +        val hovered = o.hovered.value ?: return
 +        val label = onPage.getOrNull(hovered)?.label ?: return
 +        val header = o.headerBounds ?: return
@@ -1614,6 +1622,7 @@ index 0000000..1e4e7a2
 +            val p = measurables.first().measure(Constraints(maxWidth = max))
 +            // Zero high: it draws on the name's line without taking room in the strip.
 +            layout(constraints.maxWidth, 0) {
++                val stripAt = stripAt()
 +                val x = if (readoutAtStart) laneLeft - stripAt.x + gap else laneRight - stripAt.x - gap - p.width
 +                val y = header.center.y - stripAt.y - p.height / 2f
 +                p.place(x.roundToInt(), y.roundToInt())

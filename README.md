@@ -129,7 +129,7 @@ Builds [inkOS](https://github.com/gezimos/inkOS) releases with ten extra patches
   | In Edit Favorites | A folder shows its marker. Tap a ticked folder to open the folder editor. |
   | On Home | **Folder Marker ✦**: "Name ›" (default), "Name/", "Name (count)" or none. Stock inkOS shows a folder as a plain label that does nothing. |
 
-  The settings sit in Settings → Home, under **Apps on Home Screen**, folded under **Folders ✦** (collapsed until tapped). Folders are saved in backups and per launcher profile.
+  The settings sit at the bottom of Settings → Home (after **Extend Clickable Area**), folded under **Folders ✦** (collapsed until tapped). Folders are saved in backups and per launcher profile.
 
 
 Unofficial build, not made by the inkOS developer. Supports inkOS **v0.6 and later**.
